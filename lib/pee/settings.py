@@ -71,6 +71,33 @@ KEYBOARD_LAYOUT_PRESETS: list[dict[str, str]] = [
     {"id": "au", "label": "English (AU)", "xkb": "au", "variant": "", "im": "keyboard-au"},
 ]
 
+# Editable keybinds exposed in Home settings -> generates ~/.config/hypr/conf.d/user-keybinds.conf
+KEYBIND_DEFINITIONS: list[dict[str, str]] = [
+    {"id": "wallpaper_selector", "label": "Wallpaper Selector", "default": "SUPER, W", "dispatcher": "exec", "arg": "pee-wallpaper-selector"},
+    {"id": "launcher", "label": "Launcher (Apps / History / Clipboard)", "default": "SUPER, D", "dispatcher": "exec", "arg": "pee-launcher"},
+    {"id": "settings", "label": "Settings Menu", "default": "SUPER, H", "dispatcher": "exec", "arg": "pee-settings"},
+    {"id": "kill_window", "label": "Kill / Close Active Window", "default": "ALT, F4", "dispatcher": "killactive", "arg": ""},
+    {"id": "record_toggle", "label": "Start / Stop Screen Recording", "default": "CTRL ALT, R", "dispatcher": "exec", "arg": "pee-record toggle"},
+    {"id": "screenshot", "label": "Capture Screenshot", "default": "SUPER, Print", "dispatcher": "exec", "arg": "pee-screenshot"},
+    {"id": "terminal", "label": "Terminal (Kitty)", "default": "SUPER, Return", "dispatcher": "exec", "arg": "pee-terminal"},
+    {"id": "file_manager", "label": "File Manager (Nautilus)", "default": "SUPER, E", "dispatcher": "exec", "arg": "nautilus"},
+    {"id": "fullscreen", "label": "Toggle Fullscreen", "default": "SUPER, F", "dispatcher": "fullscreen", "arg": "0"},
+    {"id": "toggle_floating", "label": "Toggle Floating Window", "default": "SUPER, V", "dispatcher": "togglefloating", "arg": ""},
+    {"id": "lock_screen", "label": "Lock Screen", "default": "SUPER, L", "dispatcher": "exec", "arg": "hyprlock"},
+    {"id": "focus_left", "label": "Focus Window Left", "default": "SUPER, left", "dispatcher": "movefocus", "arg": "l"},
+    {"id": "focus_right", "label": "Focus Window Right", "default": "SUPER, right", "dispatcher": "movefocus", "arg": "r"},
+    {"id": "focus_up", "label": "Focus Window Up", "default": "SUPER, up", "dispatcher": "movefocus", "arg": "u"},
+    {"id": "focus_down", "label": "Focus Window Down", "default": "SUPER, down", "dispatcher": "movefocus", "arg": "d"},
+    {"id": "focus_left_vim", "label": "Focus Left (HJKL)", "default": "SUPER ALT, H", "dispatcher": "movefocus", "arg": "l"},
+    {"id": "focus_down_vim", "label": "Focus Down (HJKL)", "default": "SUPER ALT, J", "dispatcher": "movefocus", "arg": "d"},
+    {"id": "focus_up_vim", "label": "Focus Up (HJKL)", "default": "SUPER ALT, K", "dispatcher": "movefocus", "arg": "u"},
+    {"id": "focus_right_vim", "label": "Focus Right (HJKL)", "default": "SUPER ALT, L", "dispatcher": "movefocus", "arg": "r"},
+]
+
+
+def get_default_keybinds() -> dict[str, str]:
+    return {item["id"]: item["default"] for item in KEYBIND_DEFINITIONS}
+
 
 def _default_sound_path(filename: str) -> str:
     return str(REPO_DIR / "assets" / "sounds" / filename)
@@ -95,6 +122,7 @@ def get_default_settings() -> dict[str, Any]:
             "low_ram_mode": False,
             "fastfetch_logo_mode": "default",  # default | image | ascii
             "fastfetch_logo_path": "",
+            "keybinds": get_default_keybinds(),
         },
         "wallpaper": {
             "pictures_dir": str(DEFAULT_WALLPAPERS_DIR),
@@ -114,7 +142,7 @@ def get_default_settings() -> dict[str, Any]:
                 "battery_threshold": 25,
                 "pause_on_lock": True,
                 "stop_delay_seconds": 2,
-                "whitelist": ["foot", "kitty", "alacritty", "waybar", "pee-dock"],
+                "whitelist": ["kitty", "foot", "alacritty", "waybar", "pee-dock"],
                 "fps": 30,
                 "playback_speed": 1.0,
                 "scaling": "fill",  # fill | stretch | fit | default
@@ -158,8 +186,8 @@ def get_default_settings() -> dict[str, Any]:
             "hover_animation": True,
             "click_animation": True,
             "items": [
-                {"id": "terminal", "type": "app", "name": "Terminal", "icon": "utilities-terminal", "exec": "pee-terminal"},
-                {"id": "files", "type": "app", "name": "Files", "icon": "system-file-manager", "exec": "thunar"},
+                {"id": "terminal", "type": "app", "name": "Kitty", "icon": "kitty", "exec": "pee-terminal"},
+                {"id": "files", "type": "app", "name": "Files", "icon": "org.gnome.Nautilus", "exec": "nautilus"},
                 {"id": "browser", "type": "app", "name": "Browser", "icon": "web-browser", "exec": "xdg-open https://"},
                 {"id": "wallpaper", "type": "shortcut", "name": "Wallpapers", "icon": "preferences-desktop-wallpaper", "exec": "pee-wallpaper-selector"},
                 {"id": "clipboard", "type": "clipboard", "name": "Clipboard", "icon": "edit-paste", "exec": "pee-launcher --tab clipboard"},

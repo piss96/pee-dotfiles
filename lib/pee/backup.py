@@ -15,6 +15,7 @@ from .paths import (
     FCITX5_DIR,
     FOOT_DIR,
     HYPR_DIR,
+    KITTY_DIR,
     PEE_CONFIG_DIR,
     REPO_DIR,
     SWAYNC_DIR,
@@ -27,6 +28,7 @@ MANAGED_CONFIG_DIRS: list[tuple[str, Path]] = [
     ("swaync", SWAYNC_DIR),
     ("fastfetch", FASTFETCH_DIR),
     ("fcitx5", FCITX5_DIR),
+    ("kitty", KITTY_DIR),
     ("foot", FOOT_DIR),
     ("pee-dotfiles", PEE_CONFIG_DIR),
 ]

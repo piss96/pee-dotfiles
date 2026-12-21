@@ -12,10 +12,10 @@ import gi  # type: ignore
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GdkPixbuf, Gio, GLib, Gtk  # type: ignore
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk  # type: ignore
 
 from ...paths import AVATAR_FILE, FACE_FILE
-from ...settings import KEYBOARD_LAYOUT_PRESETS
+from ...settings import KEYBIND_DEFINITIONS, KEYBOARD_LAYOUT_PRESETS, get_default_keybinds
 from ...sysinfo import fetch_anonymous_weather, get_current_timezone, list_timezones
 
 
@@ -352,4 +352,132 @@ def build_home_page(
     sys_group.add(low_ram_sw)
 
     page.add(sys_group)
+
+    # ── 6. Configurable Keybinds (in Home Settings) ───────────────────────────
+    kb_map = home.setdefault("keybinds", get_default_keybinds())
+    kb_group = Adw.PreferencesGroup(
+        title="Keybinds",
+        description="Customize Hyprland shortcuts (format: MODIFIERS, Key — e.g. SUPER, H or CTRL ALT, R). Click Record to press a combo directly.",
+    )
+
+    reset_btn = Gtk.Button(label="Reset Defaults")
+    reset_btn.add_css_class("flat")
+    kb_group.set_header_suffix(reset_btn)
+
+    kb_expander = Adw.ExpanderRow(
+        title="Customize Shortcuts",
+        subtitle="Click to expand all configurable Hyprland keybinds (click Apply to reload Hyprland)",
+    )
+    kb_expander.set_expanded(True)
+
+    MODIFIER_KEYVALS = {
+        Gdk.KEY_Shift_L, Gdk.KEY_Shift_R,
+        Gdk.KEY_Control_L, Gdk.KEY_Control_R,
+        Gdk.KEY_Alt_L, Gdk.KEY_Alt_R,
+        Gdk.KEY_Super_L, Gdk.KEY_Super_R,
+        Gdk.KEY_Meta_L, Gdk.KEY_Meta_R,
+    }
+    HYPR_KEY_MAP = {
+        "Left": "left",
+        "Right": "right",
+        "Up": "up",
+        "Down": "down",
+        "Return": "Return",
+        "KP_Enter": "Return",
+        "Print": "Print",
+        "space": "space",
+    }
+
+    recording_target: list[tuple[str, Gtk.Entry, Gtk.Button] | None] = [None]
+    entries_by_id: dict[str, Gtk.Entry] = {}
+
+    def stop_recording() -> None:
+        cur = recording_target[0]
+        if cur is not None:
+            _kid, _ent, btn = cur
+            btn.set_label("Record")
+            btn.remove_css_class("suggested-action")
+            recording_target[0] = None
+
+    def on_window_key_capture(_ctrl: Any, keyval: int, _kc: int, state: Gdk.ModifierType) -> bool:
+        cur = recording_target[0]
+        if cur is None:
+            return False
+        if keyval == Gdk.KEY_Escape:
+            stop_recording()
+            return True
+        if keyval in MODIFIER_KEYVALS:
+            return True
+
+        mods: list[str] = []
+        if state & Gdk.ModifierType.SUPER_MASK:
+            mods.append("SUPER")
+        if state & Gdk.ModifierType.CONTROL_MASK:
+            mods.append("CTRL")
+        if state & Gdk.ModifierType.ALT_MASK:
+            mods.append("ALT")
+        if state & Gdk.ModifierType.SHIFT_MASK:
+            mods.append("SHIFT")
+
+        raw_name = Gdk.keyval_name(keyval) or ""
+        key_name = HYPR_KEY_MAP.get(raw_name, raw_name.upper() if len(raw_name) == 1 else raw_name)
+        combo = f"{' '.join(mods)}, {key_name}" if mods else f", {key_name}"
+
+        kid, ent, _btn = cur
+        kb_map[kid] = combo
+        ent.set_text(combo)
+        mark_dirty()
+        stop_recording()
+        notify_toast(f"Shortcut set to {combo}")
+        return True
+
+    capture_ctrl = Gtk.EventControllerKey()
+    capture_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    capture_ctrl.connect("key-pressed", on_window_key_capture)
+    window.add_controller(capture_ctrl)
+
+    for kdef in KEYBIND_DEFINITIONS:
+        kid = kdef["id"]
+        row = Adw.ActionRow(title=kdef["label"], subtitle=f"Default: {kdef['default']}")
+        ent = Gtk.Entry(text=str(kb_map.get(kid, kdef["default"])))
+        ent.set_width_chars(16)
+        ent.set_valign(Gtk.Align.CENTER)
+        entries_by_id[kid] = ent
+
+        def on_text_changed(e: Gtk.Entry, key_id: str = kid) -> None:
+            kb_map[key_id] = e.get_text().strip()
+            mark_dirty()
+
+        ent.connect("changed", on_text_changed)
+
+        rec_btn = Gtk.Button(label="Record")
+        rec_btn.set_valign(Gtk.Align.CENTER)
+
+        def on_rec_click(_b: Gtk.Button, key_id: str = kid, e: Gtk.Entry = ent, btn: Gtk.Button = rec_btn) -> None:
+            if recording_target[0] and recording_target[0][0] == key_id:
+                stop_recording()
+                return
+            stop_recording()
+            recording_target[0] = (key_id, e, btn)
+            btn.set_label("Press keys...")
+            btn.add_css_class("suggested-action")
+
+        rec_btn.connect("clicked", on_rec_click)
+        row.add_suffix(ent)
+        row.add_suffix(rec_btn)
+        kb_expander.add_row(row)
+
+    def on_reset_defaults(_b: Gtk.Button) -> None:
+        stop_recording()
+        defaults = get_default_keybinds()
+        for kid, val in defaults.items():
+            kb_map[kid] = val
+            if kid in entries_by_id:
+                entries_by_id[kid].set_text(val)
+        mark_dirty()
+        notify_toast("Keybinds reset to defaults (click Apply to reload)")
+
+    reset_btn.connect("clicked", on_reset_defaults)
+    kb_group.add(kb_expander)
+    page.add(kb_group)
     return page

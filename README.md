@@ -9,7 +9,7 @@ Everything is customizable from a native **GTK4 / Libadwaita Settings app** (`Su
 ## Highlights
 
 - **Literal Settings App (`Super + H`)** — Native GTK4/Libadwaita (0 MB RAM when closed) with sidebar sections:
-  - **Home:** Profile picture (syncs to Hyprlock/Greeter), **Custom Fastfetch logo**, **Anonymous IP Weather**, Timezone, System Language, Keyboard Layouts & IME (**Vietnamese Telex via `fcitx5-bamboo`** + English US/UK/AU), Power Profile, `matugen` auto-theming, and Low-RAM Hyprland mode.
+  - **Home:** Profile picture (syncs to Hyprlock/Greeter), **Custom Fastfetch logo**, **Anonymous IP Weather**, Timezone, System Language, Keyboard Layouts & IME (**Vietnamese Telex via `fcitx5-bamboo`** + English US/UK/AU), **Configurable Keybinds (with Record Keys)**, Power Profile, `matugen` auto-theming, and Low-RAM Hyprland mode.
   - **Wallpaper:** Desktop, Lockscreen (`hyprlock`), and Greeter wallpaper pickers + **Smart Live Wallpaper Control** (pause on fullscreen, focused window, lockscreen, or low battery, configurable stop delay, **application whitelist**, FPS limit, playback speed, and audio volume/mute). Powered by an event-driven Hyprland `socket2.sock` IPC daemon using `SIGSTOP`/`SIGCONT` for **0% idle GPU/CPU and zero flicker**.
   - **Screen:** Monitor layout, resolution, refresh rate, scale, rotation, VRR, **Blue Light Filter (`hyprsunset`)** with automatic start/end schedule, **Screen Recording** (`gpu-screen-recorder` with `wf-recorder` fallback + optional microphone toggle), and **Screenshot** (`grim` + `slurp` + `wl-copy` with Full/Active/Region modes and independent Copy-to-Clipboard & Save-to-File toggles).
   - **Dock:** Custom low-RAM GTK4 layer-shell dock with On/Off toggle, Floating/Edge style, Autohide, hover lift & click bounce animations, **drop apps/shortcuts/clipboard items directly onto the dock**, and **hold-and-drag reordering**.
@@ -27,6 +27,8 @@ Everything is customizable from a native **GTK4 / Libadwaita Settings app** (`Su
 
 ## Keybinds
 
+All keybinds below can be customized directly in **Settings (`Super + H`) → Home → Keybinds**.
+
 | Shortcut | Action |
 | :--- | :--- |
 | `Super + H` | Open **pee-dotfiles Settings** |
@@ -37,8 +39,8 @@ Everything is customizable from a native **GTK4 / Libadwaita Settings app** (`Su
 | `Alt + F4` | Kill active window |
 | `Ctrl + Alt + R` | Start / Stop screen recording |
 | `Super + Print` | Capture screenshot |
-| `Super + Return` | Open lightweight terminal (`foot` / `kitty` / `alacritty`) |
-| `Super + E` | Open file manager (`thunar`) |
+| `Super + Return` | Open terminal (**Kitty**) |
+| `Super + E` | Open file manager (**Nautilus / GNOME Files**) |
 | `Super + F` | Toggle fullscreen |
 | `Super + V` | Toggle floating |
 | `Super + L` | Lock screen (`hyprlock`) |

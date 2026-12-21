@@ -207,6 +207,9 @@ class TestPeeDotfilesCore(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_keybinds_match_user_spec(self) -> None:
+        import pee.generators as gen
+        from pee.settings import get_default_settings
+
         kb = (REPO_ROOT / "config" / "hypr" / "conf.d" / "keybinds.conf").read_text(encoding="utf-8")
         for expected in (
             "$mainMod, W, exec, pee-wallpaper-selector",
@@ -216,15 +219,29 @@ class TestPeeDotfilesCore(unittest.TestCase):
             "CTRL ALT, R, exec, pee-record toggle",
             "$mainMod, Print, exec, pee-screenshot",
             "$mainMod, Return, exec, pee-terminal",
-            "$mainMod, E, exec, thunar",
+            "$mainMod, E, exec, nautilus",
             "$mainMod, F, fullscreen",
             "$mainMod, V, togglefloating",
             "$mainMod, L, exec, hyprlock",
         ):
             self.assertIn(expected, kb)
-        # Ensure media & brightness keys were intentionally NOT added
         for forbidden in ("XF86Audio", "XF86MonBrightness"):
             self.assertNotIn(forbidden, kb)
+
+        # Verify dynamic keybind customization from Home settings
+        orig_conf_d = gen.HYPR_CONF_D
+        try:
+            gen.HYPR_CONF_D = self.tmp_path / "hypr" / "conf.d"
+            settings = get_default_settings()
+            settings["home"]["keybinds"]["settings"] = "SUPER SHIFT, S"
+            out = gen.generate_hypr_keybinds(settings).read_text(encoding="utf-8")
+            self.assertIn("bind = SUPER SHIFT, S, exec, pee-settings", out)
+            self.assertIn("bind = SUPER, E, exec, nautilus", out)
+            self.assertIn("bind = SUPER, Return, exec, pee-terminal", out)
+            self.assertNotIn("XF86Audio", out)
+            self.assertNotIn("XF86MonBrightness", out)
+        finally:
+            gen.HYPR_CONF_D = orig_conf_d
 
 
 if __name__ == "__main__":

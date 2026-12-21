@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Launch the lowest-RAM installed Wayland terminal
-for term in foot kitty alacritty wezterm ghostty xterm; do
+# Launch Kitty (default terminal) with automatic fallbacks
+for term in kitty foot alacritty wezterm ghostty xterm; do
     if command -v "$term" >/dev/null 2>&1; then
         exec "$term" "$@"
     fi
 done
-notify-send -a "pee-dotfiles" "No terminal found" "Install foot, kitty, or alacritty."
+notify-send -a "pee-dotfiles" "No terminal found" "Install kitty, foot, or alacritty."
 exit 1

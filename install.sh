@@ -64,7 +64,7 @@ if [ "$SKIP_PKGS" -eq 0 ] && command -v pacman >/dev/null 2>&1; then
     CORE_PKGS=(
         hyprland hyprlock hypridle hyprsunset
         waybar swww swaync cava
-        foot thunar
+        kitty nautilus
         grim slurp wl-clipboard cliphist satty
         pipewire wireplumber pipewire-pulse pipewire-utils
         polkit-gnome network-manager-applet blueman pavucontrol
@@ -139,7 +139,7 @@ fi
 
 # ── 2. Safe Backup of Existing Configs ────────────────────────────────────────
 info "Creating backup snapshot before linking configs..."
-mkdir -p "$HOME/.local/bin" "$HOME/.config/hypr/conf.d" "$HOME/.config/foot" \
+mkdir -p "$HOME/.local/bin" "$HOME/.config/hypr/conf.d" "$HOME/.config/kitty" "$HOME/.config/foot" \
          "$HOME/.config/cava" "$HOME/.config/matugen/templates" \
          "$HOME/.config/systemd/user" "$HOME/.local/share/applications" \
          "$HOME/Pictures/Wallpapers" "$HOME/Pictures/Screenshots" "$HOME/Videos/Recordings"
@@ -155,19 +155,21 @@ export PATH="$HOME/.local/bin:$PATH"
 pee-doctor backup --reason pre-install || true
 
 # ── 3. Symlink Base Configs (User overrides in settings.json stay untouched) ──
-info "Linking modular Hyprland, Foot, Cava, Matugen, and systemd user configs..."
+info "Linking modular Hyprland, Kitty, Cava, Matugen, and systemd user configs..."
 
 ln -sfn "$REPO_DIR/config/hypr/hyprland.conf" "$HOME/.config/hypr/hyprland.conf"
 ln -sfn "$REPO_DIR/config/hypr/hypridle.conf" "$HOME/.config/hypr/hypridle.conf"
-for base_conf in env.conf autostart.conf look.conf input.conf keybinds.conf windowrules.conf; do
+for base_conf in env.conf autostart.conf look.conf input.conf windowrules.conf; do
     ln -sfn "$REPO_DIR/config/hypr/conf.d/$base_conf" "$HOME/.config/hypr/conf.d/$base_conf"
 done
 
+ln -sfn "$REPO_DIR/config/kitty/kitty.conf" "$HOME/.config/kitty/kitty.conf"
 ln -sfn "$REPO_DIR/config/foot/foot.ini" "$HOME/.config/foot/foot.ini"
 ln -sfn "$REPO_DIR/config/cava/waybar.conf" "$HOME/.config/cava/waybar.conf"
 ln -sfn "$REPO_DIR/config/matugen/config.toml" "$HOME/.config/matugen/config.toml"
 ln -sfn "$REPO_DIR/config/matugen/templates/waybar.css" "$HOME/.config/matugen/templates/waybar.css"
 ln -sfn "$REPO_DIR/config/matugen/templates/hyprland.conf" "$HOME/.config/matugen/templates/hyprland.conf"
+ln -sfn "$REPO_DIR/config/matugen/templates/kitty.conf" "$HOME/.config/matugen/templates/kitty.conf"
 
 for unit in pee-updater.service pee-updater.timer pee-nightlight.service pee-nightlight.timer; do
     cp -f "$REPO_DIR/config/systemd/user/$unit" "$HOME/.config/systemd/user/$unit"

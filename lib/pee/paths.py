@@ -69,6 +69,7 @@ WAYBAR_DIR = XDG_CONFIG_HOME / "waybar"
 SWAYNC_DIR = XDG_CONFIG_HOME / "swaync"
 FASTFETCH_DIR = XDG_CONFIG_HOME / "fastfetch"
 FCITX5_DIR = XDG_CONFIG_HOME / "fcitx5"
+KITTY_DIR = XDG_CONFIG_HOME / "kitty"
 FOOT_DIR = XDG_CONFIG_HOME / "foot"
 MATUGEN_DIR = XDG_CONFIG_HOME / "matugen"
 CAVA_DIR = XDG_CONFIG_HOME / "cava"
@@ -104,6 +105,7 @@ def ensure_dirs() -> None:
         SWAYNC_DIR,
         FASTFETCH_DIR,
         FCITX5_DIR,
+        KITTY_DIR,
         APPLICATIONS_DIR,
         ICONS_DIR,
     ):
