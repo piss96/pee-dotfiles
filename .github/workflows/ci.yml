@@ -25,6 +25,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install Lua 5.4 for Hyprland config validation
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lua5.4
+
       - name: Run unit & integration tests
         run: python3 -m unittest discover -s tests -v
 
@@ -43,8 +46,10 @@ jobs:
           print(f"Verified {len(targets)} Python files.")
           PY
 
-      - name: Validate shell scripts
-        run: bash -n install.sh uninstall.sh bin/pee-terminal
+      - name: Validate shell scripts & Hyprland Lua configs
+        run: |
+          bash -n install.sh uninstall.sh bin/pee-terminal
+          luac5.4 -p config/hypr/hyprland.lua config/hypr/lua/*.lua config/greetd/hyprland-greeter.lua
 
       - name: End-to-end isolated installer check
         run: |
@@ -55,10 +60,13 @@ jobs:
           XDG_CACHE_HOME="$TEST_HOME/.cache" \
           XDG_STATE_HOME="$TEST_HOME/.local/state" \
           ./install.sh --skip-packages --yes --keyboards us,bamboo
-          test -f "$TEST_HOME/.config/hypr/conf.d/user-keybinds.conf"
-          test -f "$TEST_HOME/.config/hypr/conf.d/user-autostart.conf"
-          test -f "$TEST_HOME/.config/hypr/conf.d/colors-matugen.conf"
+          test -f "$TEST_HOME/.config/hypr/hyprland.lua"
+          test -f "$TEST_HOME/.config/hypr/lua/user-keybinds.lua"
+          test -f "$TEST_HOME/.config/hypr/lua/user-workspaces.lua"
+          test -f "$TEST_HOME/.config/hypr/lua/user-autostart.lua"
+          test -f "$TEST_HOME/.config/hypr/lua/colors-matugen.lua"
           test -f "$TEST_HOME/.config/kitty/user-overrides.conf"
           test -f "$TEST_HOME/.config/waybar/config.jsonc"
+          luac5.4 -p "$TEST_HOME/.config/hypr/hyprland.lua" "$TEST_HOME/.config/hypr/lua/"*.lua
           test "$(ls -1 "$TEST_HOME/Pictures/Wallpapers/"*.jpg | wc -l)" -eq 5
           rm -rf "$TEST_HOME"

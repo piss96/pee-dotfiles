@@ -100,7 +100,7 @@ ACCENT_COLOR_PRESETS: list[tuple[str, str]] = [
     ("Monochrome", "#cdd6f4"),
 ]
 
-# Editable keybinds exposed in Home settings -> generates ~/.config/hypr/conf.d/user-keybinds.conf
+# Editable keybinds exposed in Home settings -> generates ~/.config/hypr/lua/user-keybinds.lua
 KEYBIND_DEFINITIONS: list[dict[str, str]] = [
     {"id": "wallpaper_selector", "label": "Wallpaper Selector", "default": "SUPER, W", "dispatcher": "exec", "arg": "pee-wallpaper-selector"},
     {"id": "launcher", "label": "Launcher (Apps / History / Clipboard)", "default": "SUPER, D", "dispatcher": "exec", "arg": "pee-launcher"},

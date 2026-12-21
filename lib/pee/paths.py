@@ -64,7 +64,8 @@ WALLPAPER_STATE_FILE = XDG_STATE_HOME / "pee-dotfiles" / "wallpaper-state.json"
 
 # Target config directories
 HYPR_DIR = XDG_CONFIG_HOME / "hypr"
-HYPR_CONF_D = HYPR_DIR / "conf.d"
+HYPR_LUA_D = HYPR_DIR / "lua"
+HYPR_CONF_D = HYPR_LUA_D
 WAYBAR_DIR = XDG_CONFIG_HOME / "waybar"
 SWAYNC_DIR = XDG_CONFIG_HOME / "swaync"
 FASTFETCH_DIR = XDG_CONFIG_HOME / "fastfetch"

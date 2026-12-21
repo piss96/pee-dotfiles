@@ -41,7 +41,7 @@ def main() -> int:
             actions = [
                 ("Lock", "system-lock-screen-symbolic", ["hyprlock"]),
                 ("Suspend", "weather-clear-night-symbolic", ["systemctl", "suspend"]),
-                ("Logout", "system-log-out-symbolic", ["hyprctl", "dispatch", "exit"]),
+                ("Logout", "system-log-out-symbolic", ["hyprctl", "dispatch", "hl.dsp.exit()"]),
                 ("Reboot", "system-reboot-symbolic", ["systemctl", "reboot"]),
                 ("Shutdown", "system-shutdown-symbolic", ["systemctl", "poweroff"]),
             ]

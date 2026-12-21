@@ -121,6 +121,32 @@ def perform_update(branch: str = "main") -> tuple[bool, str]:
                     link.unlink()
                 link.symlink_to(script)
 
+        # Keep Hyprland 0.57+ Lua & Matugen symlinks in sync across updates
+        hypr_dir = Path.home() / ".config" / "hypr"
+        hypr_lua = hypr_dir / "lua"
+        hypr_lua.mkdir(parents=True, exist_ok=True)
+        old_conf = hypr_dir / "hyprland.conf"
+        if old_conf.is_symlink():
+            old_conf.unlink()
+        for src, dst in [
+            (REPO_DIR / "config" / "hypr" / "hyprland.lua", hypr_dir / "hyprland.lua"),
+            (REPO_DIR / "config" / "hypr" / "hypridle.conf", hypr_dir / "hypridle.conf"),
+            (REPO_DIR / "config" / "matugen" / "config.toml", Path.home() / ".config" / "matugen" / "config.toml"),
+            (REPO_DIR / "config" / "matugen" / "templates" / "hyprland.lua", Path.home() / ".config" / "matugen" / "templates" / "hyprland.lua"),
+        ]:
+            if src.is_file():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if dst.is_symlink() or dst.exists():
+                    dst.unlink()
+                dst.symlink_to(src)
+        for base_lua in ("env.lua", "autostart.lua", "look.lua", "input.lua", "keybinds.lua", "windowrules.lua"):
+            src = REPO_DIR / "config" / "hypr" / "lua" / base_lua
+            dst = hypr_lua / base_lua
+            if src.is_file():
+                if dst.is_symlink() or dst.exists():
+                    dst.unlink()
+                dst.symlink_to(src)
+
         settings = load_settings()
         apply_all(settings, reload_services=True)
 

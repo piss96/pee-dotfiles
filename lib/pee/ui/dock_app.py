@@ -247,7 +247,7 @@ class PeeDockApp(Gtk.Application):
         if not cmd:
             return
         if shutil.which("hyprctl") and not cmd.startswith("bash "):
-            subprocess.Popen(["hyprctl", "dispatch", "exec", cmd])
+            subprocess.Popen(["hyprctl", "dispatch", f"hl.dsp.exec_cmd({json.dumps(cmd)})"])
         else:
             subprocess.Popen(shlex.split(cmd), start_new_session=True)
 

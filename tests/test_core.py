@@ -135,11 +135,13 @@ class TestPeeDotfilesCore(unittest.TestCase):
             settings["home"]["default_keyboard"] = "bamboo"
             settings["home"]["low_ram_mode"] = True
 
-            # Workspaces
+            # Workspaces (Hyprland 0.57+ Lua)
             ws_file = gen.generate_hypr_workspaces(settings)
             ws_txt = ws_file.read_text(encoding="utf-8")
-            self.assertIn("bind = $mainMod, 7, workspace, 7", ws_txt)
-            self.assertNotIn("workspace, 8", ws_txt)
+            self.assertEqual(ws_file.name, "user-workspaces.lua")
+            self.assertIn("for i = 1, 7 do", ws_txt)
+            self.assertIn("hl.dsp.focus({ workspace = i })", ws_txt)
+            self.assertIn("hl.dsp.window.move({ workspace = i })", ws_txt)
 
             # Low-RAM Hyprland look & crisp 1px hairline window border
             look_txt = gen.generate_hypr_look(settings).read_text(encoding="utf-8")
@@ -285,34 +287,34 @@ class TestPeeDotfilesCore(unittest.TestCase):
         import pee.generators as gen
         from pee.settings import get_default_settings
 
-        kb = (REPO_ROOT / "config" / "hypr" / "conf.d" / "keybinds.conf").read_text(encoding="utf-8")
+        kb = (REPO_ROOT / "config" / "hypr" / "lua" / "keybinds.lua").read_text(encoding="utf-8")
         for expected in (
-            "$mainMod, W, exec, pee-wallpaper-selector",
-            "$mainMod, D, exec, pee-launcher",
-            "$mainMod, H, exec, pee-settings",
-            "ALT, F4, killactive",
-            "CTRL ALT, R, exec, pee-record toggle",
-            "$mainMod, Print, exec, pee-screenshot",
-            "$mainMod, Return, exec, pee-terminal",
-            "$mainMod, E, exec, nautilus",
-            "$mainMod, F, fullscreen",
-            "$mainMod, V, togglefloating",
-            "$mainMod, L, exec, hyprlock",
+            '"SUPER + W", hl.dsp.exec_cmd("pee-wallpaper-selector")',
+            '"SUPER + D", hl.dsp.exec_cmd("pee-launcher")',
+            '"SUPER + H", hl.dsp.exec_cmd("pee-settings")',
+            '"ALT + F4", hl.dsp.window.close()',
+            '"CTRL + ALT + R", hl.dsp.exec_cmd("pee-record toggle")',
+            '"SUPER + Print", hl.dsp.exec_cmd("pee-screenshot")',
+            '"SUPER + Return", hl.dsp.exec_cmd("pee-terminal")',
+            '"SUPER + E", hl.dsp.exec_cmd("nautilus")',
+            '"SUPER + F", hl.dsp.window.fullscreen(',
+            '"SUPER + V", hl.dsp.window.float(',
+            '"SUPER + L", hl.dsp.exec_cmd("hyprlock")',
         ):
             self.assertIn(expected, kb)
         for forbidden in ("XF86Audio", "XF86MonBrightness"):
             self.assertNotIn(forbidden, kb)
 
-        # Verify dynamic keybind customization from Home settings
+        # Verify dynamic keybind customization from Home settings (accepts both legacy comma and Lua + format)
         orig_conf_d = gen.HYPR_CONF_D
         try:
-            gen.HYPR_CONF_D = self.tmp_path / "hypr" / "conf.d"
+            gen.HYPR_CONF_D = self.tmp_path / "hypr" / "lua"
             settings = get_default_settings()
             settings["home"]["keybinds"]["settings"] = "SUPER SHIFT, S"
             out = gen.generate_hypr_keybinds(settings).read_text(encoding="utf-8")
-            self.assertIn("bind = SUPER SHIFT, S, exec, pee-settings", out)
-            self.assertIn("bind = SUPER, E, exec, nautilus", out)
-            self.assertIn("bind = SUPER, Return, exec, pee-terminal", out)
+            self.assertIn('hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd("pee-settings")', out)
+            self.assertIn('hl.bind("SUPER + E", hl.dsp.exec_cmd("nautilus")', out)
+            self.assertIn('hl.bind("SUPER + Return", hl.dsp.exec_cmd("pee-terminal")', out)
             self.assertNotIn("XF86Audio", out)
             self.assertNotIn("XF86MonBrightness", out)
         finally:
@@ -348,7 +350,8 @@ class TestPeeDotfilesCore(unittest.TestCase):
 
         greetd_dir = REPO_ROOT / "config" / "greetd"
         cfg = tomllib.loads((greetd_dir / "config.toml").read_text(encoding="utf-8"))
-        self.assertIn("Hyprland", cfg["default_session"]["command"])
+        self.assertIn("Hyprland --config /etc/greetd/hyprland-greeter.lua", cfg["default_session"]["command"])
+        self.assertTrue((greetd_dir / "hyprland-greeter.lua").is_file())
         rg = tomllib.loads((greetd_dir / "regreet.toml").read_text(encoding="utf-8"))
         self.assertEqual(rg["background"]["path"], "/usr/share/backgrounds/pee-dotfiles/greeter.jpg")
 
@@ -363,55 +366,120 @@ class TestPeeDotfilesCore(unittest.TestCase):
         self.assertIn("203, 166, 247", css)
 
         script = mod.build_greeter_install_script(accent_hex="#cba6f7", enable_service=True)
+        self.assertIn("hyprland-greeter.lua", script)
         res = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
         self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_windowrules_matugen_tray_and_safe_math(self) -> None:
+        import shutil
         import pee.generators as gen
         from pee.settings import get_default_settings
 
-        # 1. Verify Hyprland 0.53+ windowrules, layerrules, and 0.51+ gesture syntax (zero deprecated options)
-        wr = (REPO_ROOT / "config" / "hypr" / "conf.d" / "windowrules.conf").read_text(encoding="utf-8")
-        for app_id in ("dev\\.piss96\\.pee\\.Settings", "dev\\.piss96\\.pee\\.Launcher", "dev\\.piss96\\.pee\\.WallpaperSelector"):
+        # 1. Verify Hyprland 0.57+ Lua windowrules, layerrules, and gesture syntax
+        wr = (REPO_ROOT / "config" / "hypr" / "lua" / "windowrules.lua").read_text(encoding="utf-8")
+        for app_id in ("dev\\\\.piss96\\\\.pee\\\\.Settings", "dev\\\\.piss96\\\\.pee\\\\.Launcher", "dev\\\\.piss96\\\\.pee\\\\.WallpaperSelector"):
             self.assertIn(app_id, wr)
-        self.assertIn("windowrule = ", wr)
-        self.assertIn("match:class ", wr)
-        self.assertIn("layerrule = blur on, ignore_alpha 0, match:namespace waybar", wr)
-        self.assertIn("layerrule = blur on, ignore_alpha 0, match:namespace pee-dock", wr)
-        self.assertIn("layerrule = no_anim on, match:namespace pee-wallpaper-selector", wr)
-        for deprecated in ("windowrulev2", "ignorezero", "suppressevent", "idleinhibit", "noborder", "noshadow", "noblur"):
-            self.assertNotIn(deprecated, wr)
+        self.assertIn("hl.window_rule({", wr)
+        self.assertIn("hl.layer_rule({", wr)
+        self.assertIn('namespace = "waybar"', wr)
+        self.assertIn('namespace = "pee-dock"', wr)
+        self.assertIn('namespace = "pee-wallpaper-selector"', wr)
 
-        inp = (REPO_ROOT / "config" / "hypr" / "conf.d" / "input.conf").read_text(encoding="utf-8")
-        self.assertIn("gesture = 3, horizontal, workspace", inp)
-        self.assertNotIn("workspace_swipe", inp)
+        inp = (REPO_ROOT / "config" / "hypr" / "lua" / "input.lua").read_text(encoding="utf-8")
+        self.assertIn('action = "workspace"', inp)
+        self.assertIn("tap_to_click = true", inp)
+        self.assertNotIn("tap-to-click", inp)
 
-        # 2. Verify matugen stubs, user-autostart tray applets, Hyprland 0.53+ look, Hyprlock 0.8+, and scratchpad/power binds
+        # 2. Verify matugen stubs, user-autostart tray applets, Hyprland 0.57+ Lua look, Hyprlock 0.8+, and scratchpad/power binds
         orig = (gen.HYPR_DIR, gen.HYPR_CONF_D, gen.KITTY_DIR, gen.WAYBAR_DIR)
         try:
             gen.HYPR_DIR = self.tmp_path / "hypr"
-            gen.HYPR_CONF_D = self.tmp_path / "hypr" / "conf.d"
+            gen.HYPR_CONF_D = self.tmp_path / "hypr" / "lua"
             gen.KITTY_DIR = self.tmp_path / "kitty"
             gen.WAYBAR_DIR = self.tmp_path / "waybar"
             s = get_default_settings()
             s["tray"]["show_network_applet"] = True
             s["tray"]["show_udiskie"] = True
             gen.ensure_matugen_stubs(s)
-            self.assertTrue((gen.HYPR_CONF_D / "colors-matugen.conf").is_file())
+            self.assertTrue((gen.HYPR_CONF_D / "colors-matugen.lua").is_file())
             self.assertTrue((gen.KITTY_DIR / "colors-matugen.conf").is_file())
             ua = gen.generate_user_autostart(s).read_text(encoding="utf-8")
             self.assertIn("nm-applet", ua)
             self.assertIn("udiskie", ua)
             look_out = gen.generate_hypr_look(s).read_text(encoding="utf-8")
-            self.assertIn("windowrule = opacity 1.0 override 1.0 override, match:class ^(kitty)$", look_out)
-            self.assertNotIn("windowrulev2", look_out)
+            self.assertIn('match = { class = "^(kitty)$" }', look_out)
+            self.assertIn("hl.config({", look_out)
             lock_out = gen.generate_hyprlock(s).read_text(encoding="utf-8")
             self.assertIn("hide_cursor = true", lock_out)
             self.assertNotIn("grace =", lock_out)
             self.assertNotIn("no_fade_in =", lock_out)
             kb_out = gen.generate_hypr_keybinds(s).read_text(encoding="utf-8")
-            self.assertIn("togglespecialworkspace, magic", kb_out)
-            self.assertIn("pee-power-menu", kb_out)
+            self.assertIn('hl.dsp.workspace.toggle_special("magic")', kb_out)
+            self.assertIn('hl.dsp.exec_cmd("pee-power-menu")', kb_out)
+            gen.generate_hypr_workspaces(s)
+            gen.generate_hypr_monitors(s)
+            gen.generate_hypr_input_and_fcitx5(s)
+
+            # Execute ALL static + generated Hyprland Lua configs inside real Lua 5.4 against a mock Hyprland 0.57 `hl` API
+            lua_bin = shutil.which("lua5.4") or shutil.which("lua")
+            if lua_bin:
+                for base_lua in ("env.lua", "autostart.lua", "look.lua", "input.lua", "keybinds.lua", "windowrules.lua"):
+                    shutil.copy2(REPO_ROOT / "config" / "hypr" / "lua" / base_lua, gen.HYPR_CONF_D / base_lua)
+                shutil.copy2(REPO_ROOT / "config" / "hypr" / "hyprland.lua", gen.HYPR_DIR / "hyprland.lua")
+                harness = """
+local binds = 0
+local function stub_table(name)
+    return setmetatable({}, {
+        __index = function(_, k)
+            return function(...) return { _fn = name .. "." .. k, ... } end
+        end
+    })
+end
+hl = {
+    monitor = function(t) assert(type(t) == "table" and type(t.output) == "string") end,
+    env = function(k, v) assert(type(k) == "string" and type(v) == "string") end,
+    config = function(t) assert(type(t) == "table") end,
+    curve = function(n, t) assert(type(n) == "string" and type(t) == "table") end,
+    animation = function(t) assert(type(t) == "table" and type(t.leaf) == "string") end,
+    gesture = function(t) assert(type(t) == "table" and type(t.fingers) == "number") end,
+    window_rule = function(t) assert(type(t) == "table" and type(t.match) == "table") return { set_enabled = function() end } end,
+    layer_rule = function(t) assert(type(t) == "table" and type(t.match) == "table") return { set_enabled = function() end } end,
+    bind = function(keys, action, flags)
+        assert(type(keys) == "string" and #keys > 0)
+        assert(type(action) == "table" or type(action) == "function")
+        if flags ~= nil then assert(type(flags) == "table") end
+        binds = binds + 1
+    end,
+    on = function(ev, cb) assert(type(ev) == "string" and type(cb) == "function") cb() end,
+    exec_cmd = function(cmd) assert(type(cmd) == "string") end,
+    dsp = {
+        exec_cmd = function(cmd) assert(type(cmd) == "string") return { "exec_cmd", cmd } end,
+        exit = function() return { "exit" } end,
+        no_op = function() return { "no_op" } end,
+        focus = function(t) assert(type(t) == "table") return { "focus", t } end,
+        window = stub_table("window"),
+        workspace = stub_table("workspace"),
+    },
+}
+local hypr_dir = os.getenv("PEE_TEST_HYPR_DIR")
+local greeter_lua = os.getenv("PEE_TEST_GREETER")
+package.path = hypr_dir .. "/?.lua;" .. package.path
+dofile(hypr_dir .. "/hyprland.lua")
+assert(binds >= 35, "Expected >=35 binds, got " .. tostring(binds))
+binds = 0
+dofile(greeter_lua)
+assert(binds >= 1, "Expected >=1 bind in greeter config")
+"""
+                lua_env = dict(os.environ)
+                lua_env["PEE_TEST_HYPR_DIR"] = str(gen.HYPR_DIR)
+                lua_env["PEE_TEST_GREETER"] = str(REPO_ROOT / "config" / "greetd" / "hyprland-greeter.lua")
+                res = subprocess.run(
+                    [lua_bin, "-e", harness],
+                    capture_output=True,
+                    text=True,
+                    env=lua_env,
+                )
+                self.assertEqual(res.returncode, 0, f"Lua harness failed:\n{res.stderr}\n{res.stdout}")
         finally:
             gen.HYPR_DIR, gen.HYPR_CONF_D, gen.KITTY_DIR, gen.WAYBAR_DIR = orig
 

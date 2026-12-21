@@ -418,7 +418,8 @@ class LauncherApp(Adw.Application):
                 subprocess.Popen(["pee-terminal", "-e", "bash", "-lc", f"{entry.payload}; echo; read -n 1 -p 'Press any key...'"])
             elif entry.kind == "app":
                 if shutil.which("hyprctl"):
-                    subprocess.Popen(["hyprctl", "dispatch", "exec", entry.payload])
+                    import json as _json
+                    subprocess.Popen(["hyprctl", "dispatch", f"hl.dsp.exec_cmd({_json.dumps(entry.payload)})"])
                 else:
                     subprocess.Popen(shlex.split(entry.payload), start_new_session=True)
             elif entry.kind == "history":
