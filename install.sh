@@ -8,6 +8,7 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NON_INTERACTIVE=0
 INSTALL_PKGS=1
 INSTALL_WALLPAPERS=1
+INSTALL_GREETER=1
 SELECTED_KEYBOARDS="us"
 IME_PACKAGES=""
 
@@ -21,6 +22,7 @@ while [ $# -gt 0 ]; do
         --yes|--non-interactive) NON_INTERACTIVE=1 ;;
         --skip-packages) INSTALL_PKGS=0 ;;
         --no-wallpapers) INSTALL_WALLPAPERS=0 ;;
+        --no-greeter) INSTALL_GREETER=0 ;;
         --keyboards)
             shift
             SELECTED_KEYBOARDS="${1:-us}"
@@ -35,6 +37,7 @@ Usage: ./install.sh [OPTIONS]
   --yes, --non-interactive  Skip interactive pre-install menu and use defaults/flags
   --skip-packages           Skip pacman/yay package installation (configs & scripts only)
   --no-wallpapers           Skip installing bundled minimalist starter wallpaper pack
+  --no-greeter              Skip installing & enabling the minimalist greetd + ReGreet theme
   --keyboards IDS           Comma-separated keyboard layout IDs (default: us; e.g. us,bamboo,jp)
   --no-windows              Skip Wine/Winetricks/UMU Windows .exe stack
   --no-wallpaper-engine     Skip AUR linux-wallpaperengine-git
@@ -62,7 +65,7 @@ ask_yn() {
     [[ "$yn" =~ ^[Yy]$ ]]
 }
 
-# ── 0. Interactive Pre-Install Menu (1. Packages, 2. Wallpapers, 3. Keyboard, 4. Abort, 5. Confirm) ──
+# ── 0. Interactive Pre-Install Menu ───────────────────────────────────────────
 if [ "$NON_INTERACTIVE" -eq 0 ] && [ -t 0 ] && [ -t 1 ] && command -v python3 >/dev/null 2>&1; then
     CHOICE_FILE="$(mktemp)"
     set +e
@@ -70,6 +73,7 @@ if [ "$NON_INTERACTIVE" -eq 0 ] && [ -t 0 ] && [ -t 1 ] && command -v python3 >/
         --out "$CHOICE_FILE" \
         --install-packages "$INSTALL_PKGS" \
         --install-wallpapers "$INSTALL_WALLPAPERS" \
+        --install-greeter "$INSTALL_GREETER" \
         --keyboards "$SELECTED_KEYBOARDS"
     TUI_RC=$?
     set -e
@@ -84,6 +88,7 @@ import json, shlex, sys
 data = json.load(open(sys.argv[1], encoding="utf-8"))
 print(f"INSTALL_PKGS={1 if data.get('install_packages', True) else 0}")
 print(f"INSTALL_WALLPAPERS={1 if data.get('install_wallpapers', True) else 0}")
+print(f"INSTALL_GREETER={1 if data.get('install_greeter', True) else 0}")
 print(f"SELECTED_KEYBOARDS={shlex.quote(','.join(data.get('keyboards', ['us'])))}")
 print(f"IME_PACKAGES={shlex.quote(' '.join(data.get('ime_packages', [])))}")
 PY
@@ -211,6 +216,25 @@ if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
     if [ "$INSTALL_FLATPAK" -eq 1 ] && ask_yn "Enable Flatpak + Flathub for the integrated Software manager?" "y"; then
         sudo pacman -S --needed --noconfirm flatpak || true
         flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+    fi
+
+    # Minimalist Greeter (greetd + ReGreet frosted-glass login screen)
+    if [ "$INSTALL_GREETER" -eq 1 ]; then
+        info "Installing minimalist Wayland login screen (greetd + greetd-regreet)..."
+        sudo pacman -S --needed --noconfirm greetd greetd-regreet || warn "greetd/greetd-regreet skipped."
+        sudo mkdir -p /etc/greetd /usr/share/backgrounds/pee-dotfiles
+        sudo install -Dm644 "$REPO_DIR/config/greetd/config.toml" /etc/greetd/config.toml
+        sudo install -Dm644 "$REPO_DIR/config/greetd/hyprland-greeter.conf" /etc/greetd/hyprland-greeter.conf
+        sudo install -Dm644 "$REPO_DIR/config/greetd/regreet.toml" /etc/greetd/regreet.toml
+        sudo install -Dm644 "$REPO_DIR/config/greetd/regreet.css" /etc/greetd/regreet.css
+        if [ -f "$REPO_DIR/assets/wallpapers/01_midnight_peak.jpg" ]; then
+            sudo install -Dm644 "$REPO_DIR/assets/wallpapers/01_midnight_peak.jpg" /usr/share/backgrounds/pee-dotfiles/greeter.jpg
+        fi
+        for dm in sddm gdm lightdm lxdm ly; do
+            sudo systemctl is-enabled "${dm}.service" >/dev/null 2>&1 && sudo systemctl disable "${dm}.service" || true
+        done
+        sudo systemctl enable greetd.service 2>/dev/null || warn "Could not enable greetd.service automatically."
+        ok "Minimalist greetd + ReGreet login theme configured!"
     fi
 fi
 

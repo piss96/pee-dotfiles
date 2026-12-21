@@ -183,21 +183,9 @@ def set_greeter_wallpaper(image_path: str) -> bool:
     if not src.is_file():
         return False
 
-    # Sync to greetd/regreet or SDDM common paths via pkexec helper
-    script = f"""
-set -e
-mkdir -p /usr/share/backgrounds/pee-dotfiles
-cp -f "{src}" /usr/share/backgrounds/pee-dotfiles/greeter.jpg
-chmod 644 /usr/share/backgrounds/pee-dotfiles/greeter.jpg
-if [ -f /etc/greetd/regreet.toml ]; then
-    if grep -q '^path =' /etc/greetd/regreet.toml; then
-        sed -i 's|^path =.*|path = "/usr/share/backgrounds/pee-dotfiles/greeter.jpg"|' /etc/greetd/regreet.toml
-    fi
-fi
-"""
-    if shutil.which("pkexec"):
-        subprocess.run(["pkexec", "bash", "-c", script], check=False)
-    return True
+    if shutil.which("pee-greeter"):
+        return subprocess.run(["pee-greeter", "apply", "--wallpaper", str(src)], check=False).returncode == 0
+    return False
 
 
 def main() -> int:

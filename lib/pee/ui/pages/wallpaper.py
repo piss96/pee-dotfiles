@@ -83,6 +83,19 @@ def build_wallpaper_page(
 
     targets_group.add(make_image_picker_row("Lockscreen Wallpaper (Hyprlock)", "lockscreen", "set-lockscreen"))
     targets_group.add(make_image_picker_row("Greeter Wallpaper (Login Screen)", "greeter", "set-greeter"))
+
+    greeter_theme_row = Adw.ActionRow(
+        title="Minimalist Greeter Theme (greetd + ReGreet)",
+        subtitle="Syncs the frosted-glass login card, accent color, and greeter wallpaper (prompts via pkexec)",
+    )
+    sync_greeter_btn = Gtk.Button(label="Sync Theme")
+    sync_greeter_btn.set_valign(Gtk.Align.CENTER)
+    sync_greeter_btn.connect(
+        "clicked",
+        lambda *_: (subprocess.Popen(["pee-greeter", "apply"]), notify_toast("Syncing minimalist ReGreet theme...")),
+    )
+    greeter_theme_row.add_suffix(sync_greeter_btn)
+    targets_group.add(greeter_theme_row)
     page.add(targets_group)
 
     # ── 2. Live Wallpaper (Steam Wallpaper Engine & GIF) Smart Pause Behavior ─

@@ -1,0 +1,137 @@
+/* pee-dotfiles ReGreet Theme — Frosted Minimalist Glass & 1px Hairline Borders */
+
+window {
+    background-color: #10121a;
+    color: #e6e9ef;
+    font-family: "Inter", "JetBrainsMono Nerd Font", sans-serif;
+}
+
+/* Subtle atmospheric vignette over the greeter wallpaper so text stays effortless to read */
+window > box {
+    background-image: linear-gradient(
+        180deg,
+        rgba(10, 12, 18, 0.34) 0%,
+        rgba(10, 12, 18, 0.16) 45%,
+        rgba(10, 12, 18, 0.56) 100%
+    );
+    padding: 32px;
+}
+
+/* Oversized clean clock & date header */
+label.clock,
+#clock {
+    color: rgba(242, 245, 252, 0.96);
+    font-size: 46px;
+    font-weight: 300;
+    letter-spacing: -1px;
+    text-shadow: 0 6px 24px rgba(0, 0, 0, 0.42);
+    margin-bottom: 18px;
+}
+
+/* Frosted glass login card matching pee-dotfiles 1px hairline border language */
+frame,
+box.login-card,
+grid {
+    background-color: rgba(16, 18, 26, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 22px;
+    padding: 26px 30px;
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.48);
+}
+
+frame > border {
+    border: none;
+}
+
+/* Clean pill text & password inputs */
+entry,
+passwordentry {
+    background-color: rgba(255, 255, 255, 0.06);
+    color: #f0f3fa;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px;
+    padding: 10px 14px;
+    min-height: 22px;
+    caret-color: #89b4fa;
+    transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+entry:focus,
+entry:focus-within,
+passwordentry:focus,
+passwordentry:focus-within {
+    background-color: rgba(255, 255, 255, 0.09);
+    border-color: rgba(137, 180, 250, 0.88);
+    box-shadow: 0 0 0 2px rgba(137, 180, 250, 0.20);
+}
+
+/* Session & user dropdown buttons */
+combobox button,
+dropdown button {
+    background-color: rgba(255, 255, 255, 0.06);
+    color: #e6e9ef;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px;
+    padding: 8px 14px;
+    transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+combobox button:hover,
+dropdown button:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+/* Subtle secondary & power buttons */
+button {
+    background-color: rgba(255, 255, 255, 0.07);
+    color: #e6e9ef;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 12px;
+    padding: 9px 18px;
+    font-weight: 500;
+    transition: all 160ms ease;
+}
+
+button:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+/* Crisp accent Sign-In primary button */
+button.suggested-action {
+    background-color: #89b4fa;
+    color: #11111b;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    font-weight: 700;
+    padding: 10px 24px;
+}
+
+button.suggested-action:hover {
+    background-color: #a6c6ff;
+}
+
+button.destructive-action {
+    background-color: rgba(243, 139, 168, 0.14);
+    color: #f38ba8;
+    border: 1px solid rgba(243, 139, 168, 0.30);
+}
+
+button.destructive-action:hover {
+    background-color: rgba(243, 139, 168, 0.26);
+}
+
+/* Dropdown popovers */
+popover > contents {
+    background-color: rgba(20, 22, 31, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
+    padding: 6px;
+    color: #e6e9ef;
+}
+
+/* Error feedback */
+label.error {
+    color: #f38ba8;
+    font-weight: 600;
+}

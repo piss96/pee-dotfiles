@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Minimalist greetd + ReGreet theme, wallpaper, and service manager for pee-dotfiles."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.paths import REPO_DIR
+from pee.settings import load_settings
+
+
+def _hex_to_rgb_str(hex_color: str) -> str:
+    h = hex_color.lstrip("#")
+    if len(h) != 6:
+        h = "89b4fa"
+    return f"{int(h[0:2], 16)}, {int(h[2:4], 16)}, {int(h[4:6], 16)}"
+
+
+def render_regreet_css(accent_hex: str) -> str:
+    """Render regreet.css from the repo template with the user's accent color applied."""
+    src = (REPO_DIR / "config" / "greetd" / "regreet.css").read_text(encoding="utf-8")
+    accent = accent_hex if accent_hex.startswith("#") and len(accent_hex) == 7 else "#89b4fa"
+    rgb = _hex_to_rgb_str(accent)
+    out = src.replace("#89b4fa", accent).replace("137, 180, 250", rgb)
+    return out
+
+
+def build_greeter_install_script(
+    wallpaper_path: str | None = None,
+    accent_hex: str = "#89b4fa",
+    enable_service: bool = False,
+) -> str:
+    """Build a root shell script that installs/syncs greetd + ReGreet configs & wallpaper."""
+    g_dir = REPO_DIR / "config" / "greetd"
+    rendered_css = render_regreet_css(accent_hex)
+
+    lines = [
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        "mkdir -p /etc/greetd /usr/share/backgrounds/pee-dotfiles",
+        f"install -Dm644 {shlex.quote(str(g_dir / 'config.toml'))} /etc/greetd/config.toml",
+        f"install -Dm644 {shlex.quote(str(g_dir / 'hyprland-greeter.conf'))} /etc/greetd/hyprland-greeter.conf",
+        f"install -Dm644 {shlex.quote(str(g_dir / 'regreet.toml'))} /etc/greetd/regreet.toml",
+        "cat <<'PEE_REGREET_CSS' > /etc/greetd/regreet.css",
+        rendered_css.rstrip("\n"),
+        "PEE_REGREET_CSS",
+        "chmod 644 /etc/greetd/regreet.css",
+    ]
+
+    wp = wallpaper_path
+    if not wp:
+        fallback = REPO_DIR / "assets" / "wallpapers" / "01_midnight_peak.jpg"
+        if fallback.is_file():
+            wp = str(fallback)
+    if wp and Path(wp).is_file():
+        lines.append(f"install -Dm644 {shlex.quote(str(Path(wp).resolve()))} /usr/share/backgrounds/pee-dotfiles/greeter.jpg")
+
+    if enable_service:
+        lines.extend(
+            [
+                "for dm in sddm gdm lightdm lxdm ly; do",
+                '    systemctl is-enabled "${dm}.service" >/dev/null 2>&1 && systemctl disable "${dm}.service" || true',
+                "done",
+                "systemctl enable greetd.service || true",
+            ]
+        )
+
+    return "\n".join(lines) + "\n"
+
+
+def run_root_script(script: str) -> int:
+    with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as tf:
+        tf.write(script)
+        script_path = tf.name
+    try:
+        cmd = ["pkexec", "bash", script_path] if shutil.which("pkexec") else ["sudo", "bash", script_path]
+        return subprocess.run(cmd).returncode
+    finally:
+        Path(script_path).unlink(missing_ok=True)
+
+
+def get_status() -> dict[str, object]:
+    greetd_enabled = False
+    if shutil.which("systemctl"):
+        greetd_enabled = (
+            subprocess.run(["systemctl", "is-enabled", "greetd.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+            == 0
+        )
+    return {
+        "greetd_installed": bool(shutil.which("greetd")),
+        "regreet_installed": bool(shutil.which("regreet")),
+        "theme_installed": Path("/etc/greetd/regreet.css").is_file(),
+        "greetd_enabled": greetd_enabled,
+        "wallpaper": "/usr/share/backgrounds/pee-dotfiles/greeter.jpg"
+        if Path("/usr/share/backgrounds/pee-dotfiles/greeter.jpg").is_file()
+        else "",
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="pee-dotfiles minimalist greetd + ReGreet manager")
+    sub = parser.add_subparsers(dest="cmd")
+    sub.add_parser("status", help="Show greeter installation and service status")
+    p_apply = sub.add_parser("apply", help="Sync minimalist ReGreet theme, accent color, and greeter wallpaper")
+    p_apply.add_argument("--enable", action="store_true", help="Also enable greetd.service and disable conflicting DMs")
+    p_apply.add_argument("--wallpaper", default="", help="Optional explicit wallpaper path")
+
+    args = parser.parse_args()
+    cmd = args.cmd or "status"
+
+    if cmd == "status":
+        print(json.dumps(get_status(), indent=2))
+        return 0
+
+    if cmd == "apply":
+        settings = load_settings()
+        accent = str(settings.get("home", {}).get("accent_color", "#89b4fa"))
+        wp = args.wallpaper or str(
+            settings.get("wallpaper", {}).get("greeter")
+            or settings.get("wallpaper", {}).get("desktop", {}).get("preview")
+            or settings.get("wallpaper", {}).get("desktop", {}).get("source")
+            or ""
+        )
+        script = build_greeter_install_script(wallpaper_path=wp, accent_hex=accent, enable_service=bool(args.enable))
+        return run_root_script(script)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

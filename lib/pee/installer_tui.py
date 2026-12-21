@@ -33,6 +33,7 @@ EXIT_ABORT = 10
 class InstallChoices:
     install_packages: bool = True
     install_wallpapers: bool = True
+    install_greeter: bool = True
     keyboards: list[str] = field(default_factory=lambda: ["us"])
 
     def keyboard_summary(self) -> str:
@@ -48,6 +49,7 @@ class InstallChoices:
         return {
             "install_packages": self.install_packages,
             "install_wallpapers": self.install_wallpapers,
+            "install_greeter": self.install_greeter,
             "keyboards": list(self.keyboards),
             "default_keyboard": self.keyboards[0] if self.keyboards else "us",
             "ime_packages": ime_pkgs,
@@ -193,38 +195,39 @@ def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
 
         _safe_addstr(stdscr, 1, 3, "pee-dotfiles Installer  •  Arch Linux + Hyprland", curses.A_BOLD | curses.color_pair(1))
         _safe_addstr(stdscr, 2, 3, "Clean, minimalist, low-RAM desktop setup", curses.A_DIM)
-        _safe_addstr(stdscr, 3, 3, "─" * min(72, max_x - 6), curses.A_DIM)
-        _safe_addstr(stdscr, 4, 3, "Use ↑/↓ (or 1-5) and press Enter. Press Y/N on items 1 & 2 to toggle.", curses.A_DIM)
+        _safe_addstr(stdscr, 3, 3, "─" * min(74, max_x - 6), curses.A_DIM)
+        _safe_addstr(stdscr, 4, 3, "Use ↑/↓ (or 1-6) and press Enter. Press Y/N on Y/N items to toggle.", curses.A_DIM)
 
         rows = [
             ("1. Install packages?", "Y" if choices.install_packages else "N", choices.install_packages),
             ("2. Wallpaper packs?", "Y" if choices.install_wallpapers else "N", choices.install_wallpapers),
             ("3. Keyboard layout", choices.keyboard_summary(), True),
-            ("4. Abort", "Exit without installing", False),
-            ("5. Confirm & Install", "Start installation now", True),
+            ("4. Greeter (greetd+ReGreet)?", "Y" if choices.install_greeter else "N", choices.install_greeter),
+            ("5. Abort", "Exit without installing", False),
+            ("6. Confirm & Install", "Start installation now", True),
         ]
 
         for idx, (label, val, positive) in enumerate(rows):
             y = 6 + idx * 2
             is_cur = idx == cursor
             prefix = "▸ " if is_cur else "  "
-            text = f"{prefix}{label:<26} [ {val} ]" if idx < 3 else f"{prefix}{label:<26}   {val}"
+            text = f"{prefix}{label:<29} [ {val} ]" if idx < 4 else f"{prefix}{label:<29}   {val}"
             if is_cur:
                 attr = curses.color_pair(2) | curses.A_BOLD
-            elif idx == 3:
-                attr = curses.color_pair(5)
             elif idx == 4:
+                attr = curses.color_pair(5)
+            elif idx == 5:
                 attr = curses.color_pair(3) | curses.A_BOLD
             else:
                 attr = curses.color_pair(3) if positive else curses.color_pair(4)
             _safe_addstr(stdscr, y, 3, text, attr)
 
-        _safe_addstr(stdscr, 17, 3, "─" * min(72, max_x - 6), curses.A_DIM)
+        _safe_addstr(stdscr, 19, 3, "─" * min(74, max_x - 6), curses.A_DIM)
         _safe_addstr(
             stdscr,
-            18,
+            20,
             3,
-            "Includes: Hyprland, Waybar (4-side), Kitty, Nautilus, Portals, Fonts & GTK4 Settings",
+            "Includes: Hyprland, Waybar (4-side), Kitty, Nautilus, ReGreet, Portals & Fonts",
             curses.A_DIM,
         )
 
@@ -232,10 +235,10 @@ def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
         ch = stdscr.getch()
 
         if ch in (curses.KEY_UP, ord("k")):
-            cursor = (cursor - 1) % 5
+            cursor = (cursor - 1) % 6
         elif ch in (curses.KEY_DOWN, ord("j")):
-            cursor = (cursor + 1) % 5
-        elif ch in (ord("1"), ord("2"), ord("3"), ord("4"), ord("5")):
+            cursor = (cursor + 1) % 6
+        elif ch in (ord("1"), ord("2"), ord("3"), ord("4"), ord("5"), ord("6")):
             cursor = ch - ord("1")
             if cursor == 0:
                 choices.install_packages = not choices.install_packages
@@ -244,19 +247,25 @@ def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
             elif cursor == 2:
                 choices.keyboards = _run_keyboard_screen(stdscr, choices.keyboards)
             elif cursor == 3:
-                return False
+                choices.install_greeter = not choices.install_greeter
             elif cursor == 4:
+                return False
+            elif cursor == 5:
                 return True
         elif ch in (ord("y"), ord("Y")):
             if cursor == 0:
                 choices.install_packages = True
             elif cursor == 1:
                 choices.install_wallpapers = True
+            elif cursor == 3:
+                choices.install_greeter = True
         elif ch in (ord("n"), ord("N")):
             if cursor == 0:
                 choices.install_packages = False
             elif cursor == 1:
                 choices.install_wallpapers = False
+            elif cursor == 3:
+                choices.install_greeter = False
         elif ch in (curses.KEY_ENTER, 10, 13, ord(" ")):
             if cursor == 0:
                 choices.install_packages = not choices.install_packages
@@ -265,8 +274,10 @@ def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
             elif cursor == 2:
                 choices.keyboards = _run_keyboard_screen(stdscr, choices.keyboards)
             elif cursor == 3:
-                return False
+                choices.install_greeter = not choices.install_greeter
             elif cursor == 4:
+                return False
+            elif cursor == 5:
                 return True
         elif ch in (27, ord("q"), ord("Q")):
             return False
@@ -277,6 +288,7 @@ def main() -> int:
     parser.add_argument("--out", required=True, help="JSON path to write selected install options")
     parser.add_argument("--install-packages", type=int, default=1)
     parser.add_argument("--install-wallpapers", type=int, default=1)
+    parser.add_argument("--install-greeter", type=int, default=1)
     parser.add_argument("--keyboards", default="us")
     args = parser.parse_args()
 
@@ -284,6 +296,7 @@ def main() -> int:
     choices = InstallChoices(
         install_packages=bool(args.install_packages),
         install_wallpapers=bool(args.install_wallpapers),
+        install_greeter=bool(args.install_greeter),
         keyboards=kbs,
     )
 

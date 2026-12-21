@@ -138,6 +138,7 @@ def run_doctor() -> list[dict[str, Any]]:
     check_bin("swww", "swww Wallpaper Daemon", True, "Install `swww`")
     check_bin("swaync", "SwayNC Notifications", True, "Install `swaync`")
     check_bin("hyprlock", "Hyprlock", True, "Install `hyprlock`")
+    check_bin("regreet", "Minimalist Greeter (greetd + ReGreet)", False, "Install `greetd greetd-regreet`")
     check_bin("hyprsunset", "Hyprsunset (Blue Light Filter)", False, "Install `hyprsunset`")
     check_bin("grim", "Grim (Screenshots)", True, "Install `grim`")
     check_bin("slurp", "Slurp (Region Selection)", True, "Install `slurp`")

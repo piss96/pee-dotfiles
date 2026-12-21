@@ -308,6 +308,29 @@ class TestPeeDotfilesCore(unittest.TestCase):
         imgs = list(wp_dir.glob("*.jpg"))
         self.assertEqual(len(imgs), 5)
 
+    def test_greeter_configs_and_script(self) -> None:
+        import tomllib
+
+        greetd_dir = REPO_ROOT / "config" / "greetd"
+        cfg = tomllib.loads((greetd_dir / "config.toml").read_text(encoding="utf-8"))
+        self.assertIn("Hyprland", cfg["default_session"]["command"])
+        rg = tomllib.loads((greetd_dir / "regreet.toml").read_text(encoding="utf-8"))
+        self.assertEqual(rg["background"]["path"], "/usr/share/backgrounds/pee-dotfiles/greeter.jpg")
+
+        loader = importlib.machinery.SourceFileLoader("pee_greeter_mod", str(REPO_ROOT / "bin" / "pee-greeter"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+
+        css = mod.render_regreet_css("#cba6f7")
+        self.assertIn("#cba6f7", css)
+        self.assertIn("203, 166, 247", css)
+
+        script = mod.build_greeter_install_script(accent_hex="#cba6f7", enable_service=True)
+        res = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

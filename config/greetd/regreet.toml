@@ -1,0 +1,26 @@
+# pee-dotfiles ReGreet minimalist configuration
+# Installed to /etc/greetd/regreet.toml
+
+[background]
+path = "/usr/share/backgrounds/pee-dotfiles/greeter.jpg"
+fit = "Cover"
+
+[GTK]
+application_prefer_dark_theme = true
+cursor_theme_name = "Adwaita"
+font_name = "Inter 11"
+icon_theme_name = "Adwaita"
+theme_name = "Adwaita-dark"
+
+[commands]
+reboot = ["systemctl", "reboot"]
+poweroff = ["systemctl", "poweroff"]
+
+[appearance]
+greeting_msg = "Welcome back"
+
+[widget.clock]
+format = "%H:%M\n%A, %B %d"
+resolution = "1000ms"
+timezone = "local"
+label_width = 260

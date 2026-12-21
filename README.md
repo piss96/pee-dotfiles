@@ -21,7 +21,7 @@ Everything is customizable from a native **GTK4 / Libadwaita Settings app** (`Su
   - **About:** Full system specs (OS, distro, user, device model, CPU, GPU, storage, memory, and **battery life/health automatically shown only on laptops**), Doctor health check, Backup & 1-click Rollback, and Credits.
 - **Unified Slanted Carousel Wallpaper Selector (`Super + W`)** — Transparent fullscreen layer-shell slanted parallelogram carousel with an enlarged center focus card and a floating top pill bar (`All`, `Live ▶`, 8 main-color swatches, and `Search 🔍`), auto-combining **Steam Wallpaper Engine**, **GIFs**, and **Pictures**.
 - **Unified 3-Tab Launcher (`Super + D`)** — **Applications**, **File History** (opened / modified / new), and **Clipboard** (`cliphist`), with 1-click Pin-to-Dock.
-- **Out-of-the-Box Wayland & Fonts Polish** — Installs `xdg-desktop-portal-hyprland`, `xdg-desktop-portal-gtk`, `gnome-keyring`, `gvfs` + `ffmpegthumbnailer` + `sushi` (screen sharing, Nautilus thumbnails, Trash, MTP phone mounts), plus essential Nerd, Inter, Noto (CJK + Emoji + Vietnamese), DejaVu, and Liberation fonts.
+- **Out-of-the-Box Wayland, Greeter & Fonts Polish** — Installs a frosted-glass **Minimalist Greeter (`greetd` + `regreet`)** synced to your wallpaper & accent color, `xdg-desktop-portal-hyprland`, `xdg-desktop-portal-gtk`, `gnome-keyring`, `gvfs` + `ffmpegthumbnailer` + `sushi` (screen sharing, Nautilus thumbnails, Trash, MTP phone mounts), plus essential Nerd, Inter, Noto (CJK + Emoji + Vietnamese), DejaVu, and Liberation fonts.
 - **GitHub Auto-Update Notifications** — Background `systemd --user` timer checks `piss96/pee-dotfiles` for updates and displays an interactive desktop popup with **Update Now** (auto-backup + pull + re-apply) and **Later** (snooze).
 
 ---
@@ -62,10 +62,11 @@ Running `./install.sh` launches an interactive pre-install terminal menu before 
 1. **Install packages?** (`Y` / `N`)
 2. **Wallpaper packs?** (`Y` / `N`)
 3. **Keyboard layout** — opens a dedicated interactive layout picker (**Move** with `↑`/`↓`, **Enter** to toggle layouts, **S** then **Y** to confirm; defaults to **English (US)**)
-4. **Abort**
-5. **Confirm & Install**
+4. **Greeter (`greetd` + `ReGreet`)?** (`Y` / `N`)
+5. **Abort**
+6. **Confirm & Install**
 
-> **Non-interactive flags:** `./install.sh --yes` (optional: `--skip-packages`, `--no-wallpapers`, `--keyboards us,bamboo`). Run `pee-doctor` anytime to inspect dependencies or roll back to a snapshot.
+> **Non-interactive flags:** `./install.sh --yes` (optional: `--skip-packages`, `--no-wallpapers`, `--no-greeter`, `--keyboards us,bamboo`). Run `pee-doctor` anytime to inspect dependencies or roll back to a snapshot.
 
 ---
 
