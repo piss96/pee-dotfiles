@@ -59,6 +59,17 @@ def build_dock_page(
     size_row.connect("notify::value", lambda r, *_: (dock.__setitem__("icon_size", int(r.get_value())), mark_dirty()))
     beh_group.add(size_row)
 
+    dock_alpha_row = Adw.ActionRow(title="Dock Background Opacity", subtitle="Lower = more transparent frosted glass")
+    dock_alpha_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 1.0, 0.05)
+    dock_alpha_scale.set_size_request(180, -1)
+    dock_alpha_scale.set_digits(2)
+    dock_alpha_scale.set_draw_value(True)
+    dock_alpha_scale.set_valign(Gtk.Align.CENTER)
+    dock_alpha_scale.set_value(float(dock.get("transparency", 0.82)))
+    dock_alpha_scale.connect("value-changed", lambda s: (dock.__setitem__("transparency", round(s.get_value(), 2)), mark_dirty()))
+    dock_alpha_row.add_suffix(dock_alpha_scale)
+    beh_group.add(dock_alpha_row)
+
     hover_sw = Adw.SwitchRow(
         title="Hover Lift & Scale Animation",
         active=bool(dock.get("hover_animation", True)),

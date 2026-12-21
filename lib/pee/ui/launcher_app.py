@@ -261,6 +261,10 @@ class LauncherApp(Adw.Application):
         win.set_default_size(int(ln.get("width", 640)), int(ln.get("height", 480)))
         win.add_css_class("launcher-window")
         apply_css(win.get_display())
+        ln_alpha = max(0.45, min(1.0, float(ln.get("transparency", 0.90))))
+        ln_css = Gtk.CssProvider()
+        ln_css.load_from_data(f".launcher-window {{ background-color: rgba(18, 19, 26, {ln_alpha:.2f}); }}".encode("utf-8"))
+        win.get_style_context().add_provider(ln_css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         root.set_margin_top(14)

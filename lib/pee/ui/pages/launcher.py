@@ -97,6 +97,17 @@ def build_launcher_page(
     h_row = Adw.SpinRow(title="Height (px)", adjustment=h_adj)
     h_row.connect("notify::value", lambda r, *_: (ln.__setitem__("height", int(r.get_value())), mark_dirty()))
     size_group.add(h_row)
+
+    ln_alpha_row = Adw.ActionRow(title="Launcher Background Opacity", subtitle="Adjust launcher glass transparency")
+    ln_alpha_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.45, 1.0, 0.05)
+    ln_alpha_scale.set_size_request(180, -1)
+    ln_alpha_scale.set_digits(2)
+    ln_alpha_scale.set_draw_value(True)
+    ln_alpha_scale.set_valign(Gtk.Align.CENTER)
+    ln_alpha_scale.set_value(float(ln.get("transparency", 0.90)))
+    ln_alpha_scale.connect("value-changed", lambda s: (ln.__setitem__("transparency", round(s.get_value(), 2)), mark_dirty()))
+    ln_alpha_row.add_suffix(ln_alpha_scale)
+    size_group.add(ln_alpha_row)
     page.add(size_group)
 
     return page

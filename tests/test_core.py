@@ -60,6 +60,7 @@ class TestPeeDotfilesCore(unittest.TestCase):
             gen.SWAYNC_DIR,
             gen.FASTFETCH_DIR,
             gen.FCITX5_DIR,
+            gen.KITTY_DIR,
         )
         try:
             gen.HYPR_DIR = self.tmp_path / "hypr"
@@ -68,9 +69,29 @@ class TestPeeDotfilesCore(unittest.TestCase):
             gen.SWAYNC_DIR = self.tmp_path / "swaync"
             gen.FASTFETCH_DIR = self.tmp_path / "fastfetch"
             gen.FCITX5_DIR = self.tmp_path / "fcitx5"
+            gen.KITTY_DIR = self.tmp_path / "kitty"
 
             settings = get_default_settings()
             from pee.settings import get_unused_waybar_modules
+
+            # Verify Kitty is transparent by default and blur/opacity defaults are generated
+            self.assertAlmostEqual(settings["home"]["kitty_opacity"], 0.82)
+            kitty_def = gen.generate_kitty_overrides(settings).read_text(encoding="utf-8")
+            self.assertIn("background_opacity 0.82", kitty_def)
+            self.assertIn("background_blur 1", kitty_def)
+
+            # Verify custom blur & opacity settings render cleanly in Hyprland look + Kitty overrides
+            settings["home"]["blur_size"] = 9
+            settings["home"]["blur_passes"] = 3
+            settings["home"]["window_active_opacity"] = 0.92
+            settings["home"]["window_inactive_opacity"] = 0.84
+            settings["home"]["kitty_opacity"] = 0.74
+            look_custom = gen.generate_hypr_look(settings).read_text(encoding="utf-8")
+            self.assertIn("size = 9", look_custom)
+            self.assertIn("passes = 3", look_custom)
+            self.assertIn("active_opacity = 0.92", look_custom)
+            self.assertIn("inactive_opacity = 0.84", look_custom)
+            self.assertIn("background_opacity 0.74", gen.generate_kitty_overrides(settings).read_text(encoding="utf-8"))
 
             # Verify exact requested default layout & 8 workspaces
             self.assertEqual(settings["waybar"]["max_workspaces"], 8)
@@ -169,6 +190,7 @@ class TestPeeDotfilesCore(unittest.TestCase):
                 gen.SWAYNC_DIR,
                 gen.FASTFETCH_DIR,
                 gen.FCITX5_DIR,
+                gen.KITTY_DIR,
             ) = orig
 
     def test_wallpaper_scanner_and_filters(self) -> None:

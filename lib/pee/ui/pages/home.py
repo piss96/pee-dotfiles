@@ -353,6 +353,116 @@ def build_home_page(
 
     page.add(sys_group)
 
+    # ── 5b. Blur & Transparency (Hyprland + Kitty Terminal) ───────────────────
+    bt_group = Adw.PreferencesGroup(
+        title="Blur & Transparency",
+        description="Frosted-glass blur and opacity for Hyprland windows and Kitty terminal (transparent by default).",
+    )
+
+    blur_sw = Adw.SwitchRow(
+        title="Window Background Blur",
+        subtitle="Applies smooth Hyprland frosted blur behind transparent surfaces (Kitty, Waybar, Dock)",
+        active=bool(home.get("blur_enabled", True)),
+    )
+    blur_sw.connect("notify::active", lambda r, *_: (home.__setitem__("blur_enabled", r.get_active()), mark_dirty()))
+    bt_group.add(blur_sw)
+
+    def make_scale_row(
+        title: str,
+        subtitle: str,
+        key: str,
+        low: float,
+        high: float,
+        step: float,
+        default: float,
+        digits: int = 2,
+        as_int: bool = False,
+    ) -> Adw.ActionRow:
+        row = Adw.ActionRow(title=title, subtitle=subtitle)
+        sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
+        sc.set_size_request(180, -1)
+        sc.set_digits(0 if as_int else digits)
+        sc.set_draw_value(True)
+        sc.set_valign(Gtk.Align.CENTER)
+        sc.set_value(float(home.get(key, default)))
+        sc.connect(
+            "value-changed",
+            lambda s, k=key: (
+                home.__setitem__(k, int(round(s.get_value())) if as_int else round(s.get_value(), digits)),
+                mark_dirty(),
+            ),
+        )
+        row.add_suffix(sc)
+        return row
+
+    bt_group.add(
+        make_scale_row(
+            "Kitty Terminal Opacity",
+            "Transparent by default (0.82) — keeps terminal text 100% crisp while blurring behind it",
+            "kitty_opacity",
+            0.40,
+            1.00,
+            0.02,
+            0.82,
+        )
+    )
+    bt_group.add(
+        make_scale_row(
+            "Blur Strength (Radius)",
+            "Higher values create softer frosted glass",
+            "blur_size",
+            1,
+            16,
+            1,
+            5,
+            as_int=True,
+        )
+    )
+
+    passes_adj = Gtk.Adjustment(value=int(home.get("blur_passes", 2)), lower=1, upper=4, step_increment=1)
+    passes_row = Adw.SpinRow(
+        title="Blur Smoothness (Passes)",
+        subtitle="2 passes gives smooth glass at very low GPU cost",
+        adjustment=passes_adj,
+    )
+    passes_row.connect("notify::value", lambda r, *_: (home.__setitem__("blur_passes", int(r.get_value())), mark_dirty()))
+    bt_group.add(passes_row)
+
+    bt_group.add(
+        make_scale_row(
+            "Active Window Opacity",
+            "Opacity of the currently focused application window",
+            "window_active_opacity",
+            0.60,
+            1.00,
+            0.02,
+            0.96,
+        )
+    )
+    bt_group.add(
+        make_scale_row(
+            "Inactive Window Opacity",
+            "Slightly dims & softens unfocused background windows",
+            "window_inactive_opacity",
+            0.50,
+            1.00,
+            0.02,
+            0.90,
+        )
+    )
+
+    round_adj = Gtk.Adjustment(value=int(home.get("corner_rounding", 12)), lower=0, upper=24, step_increment=1)
+    round_row = Adw.SpinRow(title="Window Corner Rounding (px)", adjustment=round_adj)
+    round_row.connect("notify::value", lambda r, *_: (home.__setitem__("corner_rounding", int(r.get_value())), mark_dirty()))
+    bt_group.add(round_row)
+
+    border_adj = Gtk.Adjustment(value=int(home.get("border_size", 1)), lower=0, upper=4, step_increment=1)
+    border_row = Adw.SpinRow(title="Window Border Hairline Width (px)", subtitle="Default: 1 px subtle hairline", adjustment=border_adj)
+    border_row.connect("notify::value", lambda r, *_: (home.__setitem__("border_size", int(r.get_value())), mark_dirty()))
+    bt_group.add(border_row)
+
+    page.add(bt_group)
+
     # ── 6. Configurable Keybinds (in Home Settings) ───────────────────────────
     kb_map = home.setdefault("keybinds", get_default_keybinds())
     kb_group = Adw.PreferencesGroup(
