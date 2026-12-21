@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Lightweight keyboard layout & IME indicator/switcher for Waybar (Vietnamese Telex + EN US/UK/AU)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+
+IM_LABELS: dict[str, tuple[str, str]] = {
+    "bamboo": ("VI", "Vietnamese (Telex - Bamboo)"),
+    "unikey": ("VI", "Vietnamese (Unikey)"),
+    "keyboard-us": ("US", "English (US)"),
+    "keyboard-gb": ("UK", "English (UK)"),
+    "keyboard-au": ("AU", "English (AU)"),
+}
+
+
+def detect_layout() -> tuple[str, str]:
+    # 1. Prefer Fcitx5 current input method (accurately reflects Vietnamese Telex vs English!)
+    if shutil.which("fcitx5-remote"):
+        try:
+            im = subprocess.check_output(["fcitx5-remote", "-n"], text=True, stderr=subprocess.DEVNULL, timeout=2).strip()
+            if im:
+                if im in IM_LABELS:
+                    return IM_LABELS[im]
+                short = im.replace("keyboard-", "").upper()[:2]
+                return short or "KB", f"Input Method: {im}"
+        except Exception:
+            pass
+
+    # 2. Fallback to Hyprland active keyboard keymap
+    if shutil.which("hyprctl"):
+        try:
+            out = subprocess.check_output(["hyprctl", "devices", "-j"], text=True, stderr=subprocess.DEVNULL, timeout=2)
+            data = json.loads(out)
+            for kb in data.get("keyboards", []):
+                if kb.get("main"):
+                    km = str(kb.get("active_keymap", "English (US)"))
+                    low = km.lower()
+                    if "viet" in low:
+                        return "VI", km
+                    if "uk" in low or "british" in low:
+                        return "UK", km
+                    if "austral" in low:
+                        return "AU", km
+                    return km[:2].upper(), km
+        except Exception:
+            pass
+
+    return "US", "English (US)"
+
+
+def switch_layout() -> None:
+    if shutil.which("fcitx5-remote"):
+        res = subprocess.run(["fcitx5-remote", "-t"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if res.returncode == 0:
+            return
+    if shutil.which("hyprctl"):
+        subprocess.run(["hyprctl", "switchxkblayout", "all", "next"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="pee-dotfiles Waybar keyboard layout helper")
+    parser.add_argument("action", choices=["waybar", "toggle"], default="waybar", nargs="?")
+    args = parser.parse_args()
+
+    if args.action == "toggle":
+        switch_layout()
+        subprocess.run(["pkill", "-RTMIN+7", "waybar"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return 0
+
+    code, label = detect_layout()
+    print(json.dumps({"text": f" {code}", "tooltip": f"{label}\nClick to switch layout / IME"}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -69,6 +69,43 @@ class TestPeeDotfilesCore(unittest.TestCase):
             gen.FCITX5_DIR = self.tmp_path / "fcitx5"
 
             settings = get_default_settings()
+            from pee.settings import get_unused_waybar_modules
+
+            # Verify exact requested default layout & 8 workspaces
+            self.assertEqual(settings["waybar"]["max_workspaces"], 8)
+            self.assertEqual(
+                settings["waybar"]["modules_left"],
+                ["custom/search", "custom/settings", "hyprland/workspaces"],
+            )
+            self.assertEqual(settings["waybar"]["modules_center"], ["custom/weather", "clock"])
+            self.assertEqual(
+                settings["waybar"]["modules_right"],
+                ["tray", "custom/keyboard", "wireplumber", "bluetooth", "network", "battery", "custom/notification"],
+            )
+            unused = get_unused_waybar_modules(settings)
+            for optional_stat in ("cpu", "memory", "custom/gpu"):
+                self.assertIn(optional_stat, unused)
+
+            # Verify default Waybar stacks Weather above Time in center
+            wb_def_cfg, _wb_def_css = gen.generate_waybar(settings)
+            wb_def = json.loads(wb_def_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(wb_def["modules-center"], ["group/weather-clock"])
+            self.assertEqual(wb_def["group/weather-clock"]["orientation"], "vertical")
+            self.assertEqual(wb_def["group/weather-clock"]["modules"], ["custom/weather", "clock"])
+
+            # Verify Left / Right / Bottom Waybar positions
+            for side in ("bottom", "left", "right"):
+                settings["waybar"]["position"] = side
+                side_cfg, _side_css = gen.generate_waybar(settings)
+                side_data = json.loads(side_cfg.read_text(encoding="utf-8"))
+                self.assertEqual(side_data["position"], side)
+                if side in ("left", "right"):
+                    self.assertIn("width", side_data)
+                    self.assertNotIn("height", side_data)
+                else:
+                    self.assertIn("height", side_data)
+            settings["waybar"]["position"] = "top"
+
             settings["waybar"]["max_workspaces"] = 7
             settings["waybar"]["mode"] = "autohide-fill"
             settings["waybar"]["transparency"] = 0.72
@@ -82,8 +119,10 @@ class TestPeeDotfilesCore(unittest.TestCase):
             self.assertIn("bind = $mainMod, 7, workspace, 7", ws_txt)
             self.assertNotIn("workspace, 8", ws_txt)
 
-            # Low-RAM Hyprland look
+            # Low-RAM Hyprland look & crisp 1px hairline window border
             look_txt = gen.generate_hypr_look(settings).read_text(encoding="utf-8")
+            self.assertIn("border_size = 1", look_txt)
+            self.assertIn("resize_on_border = true", look_txt)
             self.assertIn("enabled = false", look_txt)
 
             # Input + Fcitx5 Vietnamese Telex + EN US/UK/AU

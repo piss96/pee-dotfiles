@@ -1,4 +1,4 @@
-"""Waybar Visual Builder page: Live Showcase Preview, Fill/Float/Autohide, Transparency & 2-Box Drag-and-Drop."""
+"""Waybar Visual Builder page: Live Showcase Preview, Top/Bottom/Left/Right position, Fill/Float/Autohide, Transparency & 2-Box Drag-and-Drop."""
 
 from __future__ import annotations
 
@@ -11,6 +11,13 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GObject, Gtk  # type: ignore
 
 from ...settings import WAYBAR_MODULE_CATALOG, get_unused_waybar_modules
+
+WAYBAR_POSITIONS: list[tuple[str, str]] = [
+    ("top", "Top"),
+    ("bottom", "Bottom"),
+    ("left", "Left Side"),
+    ("right", "Right Side"),
+]
 
 WAYBAR_MODES: list[tuple[str, str]] = [
     ("float", "Float"),
@@ -33,7 +40,7 @@ def build_waybar_page(
     # ── 1. Live Waybar Showcase Preview ───────────────────────────────────────
     showcase_group = Adw.PreferencesGroup(
         title="Live Waybar Preview",
-        description="Updates live as you change style, transparency, or drag modules between the two boxes below.",
+        description="Updates live as you change position (Top/Bottom/Left/Right), style, transparency, or drag modules between the two boxes below.",
     )
     stage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     stage.add_css_class("waybar-showcase-stage")
@@ -62,11 +69,12 @@ def build_waybar_page(
             box.remove(child)
 
     def refresh_preview() -> None:
+        pos = str(wb.get("position", "top"))
         mode = str(wb.get("mode", "float"))
         is_float = mode in ("float", "autohide-float")
         is_auto = mode in ("autohide-float", "autohide-fill")
         alpha = float(wb.get("transparency", 0.85))
-        max_ws = int(wb.get("max_workspaces", 10))
+        max_ws = int(wb.get("max_workspaces", 8))
 
         bar_preview.remove_css_class("waybar-showcase-float")
         bar_preview.remove_css_class("waybar-showcase-fill")
@@ -74,8 +82,10 @@ def build_waybar_page(
         preview_css_provider.load_from_data(
             f".waybar-showcase-bar {{ background-color: rgba(20, 21, 28, {alpha:.2f}); }}".encode("utf-8")
         )
+        pos_label = dict(WAYBAR_POSITIONS).get(pos, pos.title())
         mode_caption.set_label(
-            f"Style: {'Floating' if is_float else 'Fill'} • {'Autohide ON' if is_auto else 'Always Visible'} • "
+            f"Position: {pos_label} • Style: {'Floating' if is_float else 'Fill'} • "
+            f"{'Autohide ON' if is_auto else 'Always Visible'} • "
             f"Opacity: {int(alpha * 100)}% • Workspaces: 1–{max_ws}"
         )
 
@@ -85,7 +95,32 @@ def build_waybar_page(
             (preview_right, "modules_right"),
         ):
             clear_box(container)
-            for mod_id in wb.get(zone_key, []):
+            mods = list(wb.get(zone_key, []))
+
+            # Render Weather stacked vertically above Time in Center preview!
+            if zone_key == "modules_center" and "custom/weather" in mods and "clock" in mods:
+                stacked_done = False
+                for mod_id in mods:
+                    if mod_id in ("custom/weather", "clock"):
+                        if stacked_done:
+                            continue
+                        stacked_done = True
+                        stack_pill = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+                        stack_pill.add_css_class("waybar-pill")
+                        w_lbl = Gtk.Label(label=" 27°C")
+                        w_lbl.add_css_class("dim-label")
+                        t_lbl = Gtk.Label(label="14:30")
+                        stack_pill.append(w_lbl)
+                        stack_pill.append(t_lbl)
+                        container.append(stack_pill)
+                    else:
+                        meta = WAYBAR_MODULE_CATALOG.get(mod_id, {"preview": mod_id})
+                        pill = Gtk.Label(label=meta["preview"])
+                        pill.add_css_class("waybar-pill")
+                        container.append(pill)
+                continue
+
+            for mod_id in mods:
                 meta = WAYBAR_MODULE_CATALOG.get(mod_id, {"preview": mod_id})
                 txt = meta["preview"]
                 if mod_id == "hyprland/workspaces":
@@ -97,8 +132,27 @@ def build_waybar_page(
                     pill.add_css_class("waybar-pill-accent")
                 container.append(pill)
 
-    # ── 2. Style, Transparency & Workspace Count Controls ─────────────────────
+    # ── 2. Position, Style, Transparency & Workspace Count Controls ───────────
     style_group = Adw.PreferencesGroup(title="Bar Layout & Appearance")
+
+    pos_ids = [p[0] for p in WAYBAR_POSITIONS]
+    pos_labels = [p[1] for p in WAYBAR_POSITIONS]
+    pos_row = Adw.ComboRow(
+        title="Screen Position",
+        subtitle="Place Waybar along the Top, Bottom, Left, or Right edge of your screen",
+        model=Gtk.StringList.new(pos_labels),
+    )
+    cur_pos = str(wb.get("position", "top"))
+    pos_row.set_selected(pos_ids.index(cur_pos) if cur_pos in pos_ids else 0)
+
+    def on_pos_change(r: Adw.ComboRow, _p: Any) -> None:
+        wb["position"] = pos_ids[r.get_selected()]
+        mark_dirty()
+        refresh_preview()
+
+    pos_row.connect("notify::selected", on_pos_change)
+    style_group.add(pos_row)
+
     mode_ids = [m[0] for m in WAYBAR_MODES]
     mode_labels = [m[1] for m in WAYBAR_MODES]
     mode_row = Adw.ComboRow(title="Bar Behavior", model=Gtk.StringList.new(mode_labels))
@@ -130,11 +184,11 @@ def build_waybar_page(
     alpha_row.add_suffix(alpha_scale)
     style_group.add(alpha_row)
 
-    # Max workspaces (1 to 10 — synced with Hyprland Super+1..N)
-    ws_adj = Gtk.Adjustment(value=int(wb.get("max_workspaces", 10)), lower=1, upper=10, step_increment=1)
+    # Max workspaces (default 8, lowerable down to 1 or up to 10 — synced with Hyprland Super+1..N)
+    ws_adj = Gtk.Adjustment(value=int(wb.get("max_workspaces", 8)), lower=1, upper=10, step_increment=1)
     ws_row = Adw.SpinRow(
-        title="Maximum Workspaces (1–10)",
-        subtitle="Also updates Super + 1..0 and Super + Shift + 1..0 binds in Hyprland",
+        title="Workspaces Count (1–10)",
+        subtitle="Defaults to 8; lower or raise anytime (syncs Super + 1..0 binds in Hyprland)",
         adjustment=ws_adj,
     )
 
@@ -150,13 +204,13 @@ def build_waybar_page(
     # ── 3. Interactive 2-Box Drag-and-Drop Module Builder ─────────────────────
     dnd_group = Adw.PreferencesGroup(
         title="Bar Modules (Drag & Drop)",
-        description="Drag modules between Left / Center / Right to rearrange, or drag them into Unused Modules to hide them.",
+        description="Drag modules (including CPU, RAM, GPU, Search, Settings, Weather, Cava) between Active Bar and Unused Modules.",
     )
 
-    # Box 1: Active Bar (Left | Center | Right)
+    # Box 1: Active Bar (Left/Top | Center | Right/Bottom)
     active_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     active_frame.add_css_class("pee-card")
-    active_hdr = Gtk.Label(label="Active Bar Modules (Left  |  Center  |  Right)", xalign=0)
+    active_hdr = Gtk.Label(label="Active Bar Modules (Left / Top  |  Center  |  Right / Bottom)", xalign=0)
     active_hdr.add_css_class("heading")
     active_frame.append(active_hdr)
 
@@ -166,7 +220,7 @@ def build_waybar_page(
     # Box 2: Unused Modules Pool
     unused_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     unused_frame.add_css_class("pee-card")
-    unused_hdr = Gtk.Label(label="Unused Modules (Drag out to hide, drag back in anytime)", xalign=0)
+    unused_hdr = Gtk.Label(label="Unused Modules (Drag in to add CPU, RAM, GPU, Media, Cava, etc.)", xalign=0)
     unused_hdr.add_css_class("heading")
     unused_frame.append(unused_hdr)
 
@@ -214,7 +268,6 @@ def build_waybar_page(
         lbl.set_ellipsize(3)
         chip.append(lbl)
 
-        # Quick click button alongside Drag & Drop (remove from active or add to right)
         if current_zone != "unused":
             rm_btn = Gtk.Button(icon_name="window-close-symbolic", tooltip_text="Move to Unused Modules")
             rm_btn.add_css_class("flat")
@@ -226,7 +279,6 @@ def build_waybar_page(
             add_btn.connect("clicked", lambda *_: move_module(mod_id, "modules_right"))
             chip.append(add_btn)
 
-        # Full GTK4 DragSource
         drag = Gtk.DragSource()
         drag.set_actions(Gdk.DragAction.MOVE)
         drag.connect("prepare", lambda _s, _x, _y, mid=mod_id: Gdk.ContentProvider.new_for_value(mid))
@@ -234,9 +286,9 @@ def build_waybar_page(
         return chip
 
     for zone_key, zone_title in (
-        ("modules_left", "Left"),
+        ("modules_left", "Left / Top"),
         ("modules_center", "Center"),
-        ("modules_right", "Right"),
+        ("modules_right", "Right / Bottom"),
     ):
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         col_lbl = Gtk.Label(label=zone_title, xalign=0.5)

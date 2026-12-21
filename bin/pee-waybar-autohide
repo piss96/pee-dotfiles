@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Ultra-lightweight top-edge hover reveal daemon for Waybar autohide modes."""
+"""Ultra-lightweight edge hover reveal daemon for Waybar autohide modes (Top/Bottom/Left/Right)."""
 
 from __future__ import annotations
 
 import ctypes
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.settings import load_settings
 
 
 def main() -> int:
     try:
-        # Load gtk4-layer-shell before GTK4
         for libname in ("libgtk4-layer-shell.so.0", "libgtk4-layer-shell.so"):
             try:
                 ctypes.CDLL(libname, mode=ctypes.RTLD_GLOBAL)
@@ -25,6 +29,10 @@ def main() -> int:
         from gi.repository import GLib, Gtk, Gtk4LayerShell  # type: ignore
     except Exception:
         return 0
+
+    position = str(load_settings().get("waybar", {}).get("position", "top"))
+    if position not in ("top", "bottom", "left", "right"):
+        position = "top"
 
     class AutohideSensor(Gtk.Application):
         def __init__(self) -> None:
@@ -56,12 +64,27 @@ def main() -> int:
 
         def do_activate(self) -> None:
             win = Gtk.ApplicationWindow(application=self)
-            win.set_default_size(1920, 3)
+            vertical = position in ("left", "right")
+            win.set_default_size(4 if vertical else 1920, 1080 if vertical else 3)
+
             Gtk4LayerShell.init_for_window(win)
             Gtk4LayerShell.set_layer(win, Gtk4LayerShell.Layer.OVERLAY)
-            Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.TOP, True)
-            Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.LEFT, True)
-            Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.RIGHT, True)
+            if position == "bottom":
+                Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.BOTTOM, True)
+                Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.LEFT, True)
+                Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.RIGHT, True)
+            elif position == "left":
+                Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.LEFT, True)
+                Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.TOP, True)
+                Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.BOTTOM, True)
+            elif position == "right":
+                Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.RIGHT, True)
+                Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.TOP, True)
+                Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.BOTTOM, True)
+            else:
+                Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.TOP, True)
+                Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.LEFT, True)
+                Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.RIGHT, True)
             Gtk4LayerShell.set_exclusive_zone(win, -1)
 
             css = Gtk.CssProvider()
