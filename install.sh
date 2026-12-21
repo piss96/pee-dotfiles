@@ -6,16 +6,25 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NON_INTERACTIVE=0
+INSTALL_PKGS=1
+INSTALL_WALLPAPERS=1
+SELECTED_KEYBOARDS="us"
+IME_PACKAGES=""
+
 INSTALL_WINDOWS=1
 INSTALL_WALLPAPER_ENGINE=1
 INSTALL_PERF=1
 INSTALL_FLATPAK=1
-SKIP_PKGS=0
 
-for arg in "$@"; do
-    case "$arg" in
+while [ $# -gt 0 ]; do
+    case "$1" in
         --yes|--non-interactive) NON_INTERACTIVE=1 ;;
-        --skip-packages) SKIP_PKGS=1 ;;
+        --skip-packages) INSTALL_PKGS=0 ;;
+        --no-wallpapers) INSTALL_WALLPAPERS=0 ;;
+        --keyboards)
+            shift
+            SELECTED_KEYBOARDS="${1:-us}"
+            ;;
         --no-windows) INSTALL_WINDOWS=0 ;;
         --no-wallpaper-engine) INSTALL_WALLPAPER_ENGINE=0 ;;
         --no-perf) INSTALL_PERF=0 ;;
@@ -23,8 +32,10 @@ for arg in "$@"; do
         -h|--help)
             cat <<'EOF'
 Usage: ./install.sh [OPTIONS]
-  --yes, --non-interactive  Install without interactive prompts
+  --yes, --non-interactive  Skip interactive pre-install menu and use defaults/flags
   --skip-packages           Skip pacman/yay package installation (configs & scripts only)
+  --no-wallpapers           Skip installing bundled minimalist starter wallpaper pack
+  --keyboards IDS           Comma-separated keyboard layout IDs (default: us; e.g. us,bamboo,jp)
   --no-windows              Skip Wine/Winetricks/UMU Windows .exe stack
   --no-wallpaper-engine     Skip AUR linux-wallpaperengine-git
   --no-perf                 Skip CachyOS CPU/RAM optimization packages & tweaks
@@ -33,6 +44,7 @@ EOF
             exit 0
             ;;
     esac
+    shift
 done
 
 info() { printf "\033[1;34m[pee-dotfiles]\033[0m %s\n" "$*"; }
@@ -50,7 +62,50 @@ ask_yn() {
     [[ "$yn" =~ ^[Yy]$ ]]
 }
 
-# ── 1. Verify Arch-based environment & AUR helper ─────────────────────────────
+# ── 0. Interactive Pre-Install Menu (1. Packages, 2. Wallpapers, 3. Keyboard, 4. Abort, 5. Confirm) ──
+if [ "$NON_INTERACTIVE" -eq 0 ] && [ -t 0 ] && [ -t 1 ] && command -v python3 >/dev/null 2>&1; then
+    CHOICE_FILE="$(mktemp)"
+    set +e
+    python3 "$REPO_DIR/lib/pee/installer_tui.py" \
+        --out "$CHOICE_FILE" \
+        --install-packages "$INSTALL_PKGS" \
+        --install-wallpapers "$INSTALL_WALLPAPERS" \
+        --keyboards "$SELECTED_KEYBOARDS"
+    TUI_RC=$?
+    set -e
+
+    if [ "$TUI_RC" -eq 10 ]; then
+        rm -f "$CHOICE_FILE"
+        info "Installation aborted by user. No files were changed."
+        exit 0
+    elif [ "$TUI_RC" -eq 0 ] && [ -s "$CHOICE_FILE" ]; then
+        eval "$(python3 - "$CHOICE_FILE" <<'PY'
+import json, shlex, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+print(f"INSTALL_PKGS={1 if data.get('install_packages', True) else 0}")
+print(f"INSTALL_WALLPAPERS={1 if data.get('install_wallpapers', True) else 0}")
+print(f"SELECTED_KEYBOARDS={shlex.quote(','.join(data.get('keyboards', ['us'])))}")
+print(f"IME_PACKAGES={shlex.quote(' '.join(data.get('ime_packages', [])))}")
+PY
+)"
+    fi
+    rm -f "$CHOICE_FILE"
+else
+    # Resolve any required IME packages from --keyboards flag
+    if command -v python3 >/dev/null 2>&1; then
+        IME_PACKAGES="$(python3 - "$REPO_DIR" "$SELECTED_KEYBOARDS" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+from pee.settings import KEYBOARD_LAYOUT_PRESETS
+pkg_map = {p["id"]: p.get("pkg", "") for p in KEYBOARD_LAYOUT_PRESETS}
+kbs = [k.strip() for k in sys.argv[2].split(",") if k.strip()]
+print(" ".join(sorted({pkg_map[k] for k in kbs if pkg_map.get(k)})))
+PY
+)"
+    fi
+fi
+
+# ── 1. Verify Arch-based environment & Install Packages ───────────────────────
 AUR_HELPER=""
 if command -v yay >/dev/null 2>&1; then
     AUR_HELPER="yay"
@@ -58,10 +113,11 @@ elif command -v paru >/dev/null 2>&1; then
     AUR_HELPER="paru"
 fi
 
-if [ "$SKIP_PKGS" -eq 0 ] && command -v pacman >/dev/null 2>&1; then
-    info "Installing lightweight core Hyprland & GTK4 stack..."
+if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
+    info "Installing core Hyprland, Portals, Nautilus polish, Fonts & GTK4 stack..."
 
     CORE_PKGS=(
+        # Hyprland core & desktop utilities
         hyprland hyprlock hypridle hyprsunset
         waybar swww swaync cava
         kitty nautilus
@@ -69,19 +125,36 @@ if [ "$SKIP_PKGS" -eq 0 ] && command -v pacman >/dev/null 2>&1; then
         pipewire wireplumber pipewire-pulse pipewire-utils
         polkit-gnome network-manager-applet blueman pavucontrol
         power-profiles-daemon fastfetch
+        # Portals, Keyring & Nautilus polish (screen sharing, thumbnails, Trash, MTP phones, archives)
+        xdg-desktop-portal xdg-desktop-portal-hyprland xdg-desktop-portal-gtk
+        gnome-keyring libsecret
+        gvfs gvfs-mtp gvfs-smb gvfs-afc
+        ffmpegthumbnailer webp-pixbuf-loader file-roller sushi
+        # GTK4 / Libadwaita / Python UI runtime
         python python-gobject python-cairo python-pillow
         gtk4 libadwaita gtk4-layer-shell
+        # Input Methods (Fcitx5 core)
         fcitx5 fcitx5-gtk fcitx5-qt fcitx5-configtool
         playerctl libnotify
-        ttf-jetbrains-mono-nerd inter-font noto-fonts
+        # Essential fonts (Nerd icons, modern UI, full CJK/Vietnamese/Emoji & web/Office fallbacks)
+        ttf-jetbrains-mono-nerd ttf-firacode-nerd inter-font
+        noto-fonts noto-fonts-cjk noto-fonts-emoji noto-fonts-extra
+        ttf-dejavu ttf-liberation
         git curl jq
     )
+
+    # Add official-repo IME packages selected by user (e.g. fcitx5-mozc, fcitx5-hangul, fcitx5-chinese-addons)
+    for ime_pkg in $IME_PACKAGES; do
+        if [ "$ime_pkg" != "fcitx5-bamboo" ]; then
+            CORE_PKGS+=("$ime_pkg")
+        fi
+    done
 
     sudo pacman -S --needed --noconfirm "${CORE_PKGS[@]}" || warn "Some optional repo packages were unavailable; continuing."
 
     # Install yay if no AUR helper exists
     if [ -z "$AUR_HELPER" ]; then
-        if ask_yn "No AUR helper found. Install 'yay' for AUR, Vietnamese Telex (fcitx5-bamboo), and Wallpaper Engine?" "y"; then
+        if ask_yn "No AUR helper found. Install 'yay' for AUR, Wallpaper Engine, GPU Screen Recorder & IME engines?" "y"; then
             sudo pacman -S --needed --noconfirm base-devel git
             tmpdir="$(mktemp -d)"
             git clone https://aur.archlinux.org/yay-bin.git "$tmpdir/yay-bin"
@@ -92,8 +165,12 @@ if [ "$SKIP_PKGS" -eq 0 ] && command -v pacman >/dev/null 2>&1; then
     fi
 
     if [ -n "$AUR_HELPER" ]; then
-        info "Installing AUR desktop helpers (fcitx5-bamboo, gpu-screen-recorder, matugen)..."
-        "$AUR_HELPER" -S --needed --noconfirm fcitx5-bamboo gpu-screen-recorder matugen-bin wf-recorder || warn "Some AUR packages skipped."
+        info "Installing AUR desktop helpers (gpu-screen-recorder, matugen, selected IME engines)..."
+        AUR_PKGS=(gpu-screen-recorder matugen-bin wf-recorder)
+        if [[ " $IME_PACKAGES " == *" fcitx5-bamboo "* ]]; then
+            AUR_PKGS+=(fcitx5-bamboo)
+        fi
+        "$AUR_HELPER" -S --needed --noconfirm "${AUR_PKGS[@]}" || warn "Some AUR packages skipped."
 
         if [ "$INSTALL_WALLPAPER_ENGINE" -eq 1 ] && ask_yn "Install Steam Wallpaper Engine backend (linux-wallpaperengine-git)?" "y"; then
             "$AUR_HELPER" -S --needed --noconfirm linux-wallpaperengine-git || warn "linux-wallpaperengine-git skipped."
@@ -144,7 +221,6 @@ mkdir -p "$HOME/.local/bin" "$HOME/.config/hypr/conf.d" "$HOME/.config/kitty" "$
          "$HOME/.config/systemd/user" "$HOME/.local/share/applications" \
          "$HOME/Pictures/Wallpapers" "$HOME/Pictures/Screenshots" "$HOME/Videos/Recordings"
 
-# Make all bin/ scripts executable and symlink into ~/.local/bin
 for script in "$REPO_DIR"/bin/*; do
     [ -f "$script" ] || continue
     chmod +x "$script"
@@ -154,7 +230,47 @@ done
 export PATH="$HOME/.local/bin:$PATH"
 pee-doctor backup --reason pre-install || true
 
-# ── 3. Symlink Base Configs (User overrides in settings.json stay untouched) ──
+# ── 3. Install Bundled Starter Wallpaper Pack (if selected) ───────────────────
+DEFAULT_STARTER_WP=""
+if [ "$INSTALL_WALLPAPERS" -eq 1 ] && [ -d "$REPO_DIR/assets/wallpapers" ]; then
+    info "Installing bundled minimalist starter wallpaper pack into ~/Pictures/Wallpapers..."
+    cp -n "$REPO_DIR"/assets/wallpapers/* "$HOME/Pictures/Wallpapers/" 2>/dev/null || \
+        cp -f "$REPO_DIR"/assets/wallpapers/* "$HOME/Pictures/Wallpapers/"
+    if [ -f "$HOME/Pictures/Wallpapers/01_midnight_peak.jpg" ]; then
+        DEFAULT_STARTER_WP="$HOME/Pictures/Wallpapers/01_midnight_peak.jpg"
+    fi
+    ok "Installed starter wallpapers into ~/Pictures/Wallpapers"
+fi
+
+# ── 4. Persist Installer Choices (Keyboard Layouts & Default Wallpaper) ───────
+python3 - "$REPO_DIR" "$SELECTED_KEYBOARDS" "$DEFAULT_STARTER_WP" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1] + "/lib")
+from pee.settings import load_settings, save_settings
+
+kbs = [k.strip() for k in sys.argv[2].split(",") if k.strip()] or ["us"]
+starter_wp = sys.argv[3].strip()
+
+settings = load_settings()
+settings["home"]["keyboard_layouts"] = kbs
+settings["home"]["default_keyboard"] = kbs[0]
+
+if starter_wp and Path(starter_wp).is_file():
+    desk = settings.setdefault("wallpaper", {}).setdefault("desktop", {})
+    if not desk.get("source"):
+        desk["type"] = "picture"
+        desk["source"] = starter_wp
+        desk["title"] = "Midnight Peak"
+        desk["preview"] = starter_wp
+    if not settings["wallpaper"].get("lockscreen"):
+        settings["wallpaper"]["lockscreen"] = starter_wp
+
+save_settings(settings)
+PY
+
+# ── 5. Symlink Base Configs (User overrides in settings.json stay untouched) ──
 info "Linking modular Hyprland, Kitty, Cava, Matugen, and systemd user configs..."
 
 ln -sfn "$REPO_DIR/config/hypr/hyprland.conf" "$HOME/.config/hypr/hyprland.conf"
@@ -175,7 +291,7 @@ for unit in pee-updater.service pee-updater.timer pee-nightlight.service pee-nig
     cp -f "$REPO_DIR/config/systemd/user/$unit" "$HOME/.config/systemd/user/$unit"
 done
 
-# ── 4. Install Desktop Entries & Register .exe / .msi MIME Handler ────────────
+# ── 6. Install Desktop Entries & Register .exe / .msi MIME Handler ────────────
 info "Installing application launchers and Windows .exe/.msi file handler..."
 for desk in "$REPO_DIR"/desktop/*.desktop; do
     cp -f "$desk" "$HOME/.local/share/applications/"
@@ -188,7 +304,7 @@ if command -v xdg-mime >/dev/null 2>&1; then
     xdg-mime default pee-exe-runner.desktop application/x-msi || true
 fi
 
-# ── 5. Generate User Configs from settings.json & Enable Background Timers ────
+# ── 7. Generate User Configs from settings.json & Enable Background Timers ────
 info "Generating personalized configs from settings.json..."
 pee-apply --no-reload
 
@@ -206,11 +322,17 @@ done
 
 ok "pee-dotfiles installed successfully!"
 echo ""
-echo "Quick Keybinds:"
-echo "  Super + H       -> Settings App (Home, Wallpaper, Screen, Dock, Waybar, Windows Apps, Software, Performance)"
-echo "  Super + W       -> Unified Wallpaper Selector (Steam Wallpaper Engine + GIF + Pictures)"
+echo "Installed Configuration:"
+echo "  Keyboards : $SELECTED_KEYBOARDS"
+echo "  Wallpapers: $([ "$INSTALL_WALLPAPERS" -eq 1 ] && echo "Starter pack installed in ~/Pictures/Wallpapers" || echo "Skipped")"
+echo ""
+echo "Quick Keybinds (customizable in Settings -> Home -> Keybinds):"
+echo "  Super + H       -> Settings App"
+echo "  Super + W       -> Slanted Carousel Wallpaper Selector"
 echo "  Super + D       -> 3-Tab Launcher (Applications / History / Clipboard)"
-echo "  Super + 1..0    -> Switch Workspaces (up to 10, customizable in Waybar Settings)"
+echo "  Super + Return  -> Kitty Terminal"
+echo "  Super + E       -> Nautilus Files"
+echo "  Super + 1..8    -> Switch Workspaces (customizable 1–10 in Waybar Settings)"
 echo "  Ctrl + Alt + R  -> Start / Stop Screen Recording"
 echo "  Super + Print   -> Capture Screenshot"
 echo "  Alt + F4        -> Close Active Window"

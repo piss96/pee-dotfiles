@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lightweight keyboard layout & IME indicator/switcher for Waybar (Vietnamese Telex + EN US/UK/AU)."""
+"""Lightweight keyboard layout & IME indicator/switcher for Waybar (all configured layouts)."""
 
 from __future__ import annotations
 
@@ -7,18 +7,21 @@ import argparse
 import json
 import shutil
 import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.settings import KEYBOARD_LAYOUT_PRESETS
 
 IM_LABELS: dict[str, tuple[str, str]] = {
-    "bamboo": ("VI", "Vietnamese (Telex - Bamboo)"),
-    "unikey": ("VI", "Vietnamese (Unikey)"),
-    "keyboard-us": ("US", "English (US)"),
-    "keyboard-gb": ("UK", "English (UK)"),
-    "keyboard-au": ("AU", "English (AU)"),
+    p["im"]: (p.get("code", p["id"][:2].upper()), p["label"]) for p in KEYBOARD_LAYOUT_PRESETS
 }
+IM_LABELS.setdefault("unikey", ("VI", "Vietnamese (Unikey)"))
 
 
 def detect_layout() -> tuple[str, str]:
-    # 1. Prefer Fcitx5 current input method (accurately reflects Vietnamese Telex vs English!)
+    # 1. Prefer Fcitx5 current input method
     if shutil.which("fcitx5-remote"):
         try:
             im = subprocess.check_output(["fcitx5-remote", "-n"], text=True, stderr=subprocess.DEVNULL, timeout=2).strip()
@@ -39,12 +42,9 @@ def detect_layout() -> tuple[str, str]:
                 if kb.get("main"):
                     km = str(kb.get("active_keymap", "English (US)"))
                     low = km.lower()
-                    if "viet" in low:
-                        return "VI", km
-                    if "uk" in low or "british" in low:
-                        return "UK", km
-                    if "austral" in low:
-                        return "AU", km
+                    for p in KEYBOARD_LAYOUT_PRESETS:
+                        if p["label"].split("(")[0].strip().lower() in low:
+                            return p.get("code", p["id"][:2].upper()), km
                     return km[:2].upper(), km
         except Exception:
             pass

@@ -263,12 +263,12 @@ def build_home_page(
     loc_row.add_suffix(loc_apply_btn)
     region_group.add(loc_row)
 
-    # Keyboard layouts & Vietnamese Telex IME
+    # Keyboard layouts & Input Methods (English US default + 17 additional world/IME layouts)
     kb_expander = Adw.ExpanderRow(
         title="Keyboard Layouts & Input Methods",
-        subtitle="Enable Vietnamese Telex (fcitx5-bamboo) and English (US, UK, AU)",
+        subtitle="Default: English (US) — toggle Vietnamese Telex, UK, AU, Japanese, Korean, Chinese & more",
     )
-    active_kbs: list[str] = list(home.get("keyboard_layouts", ["us", "bamboo"]))
+    active_kbs: list[str] = list(home.get("keyboard_layouts", ["us"]))
 
     for preset in KEYBOARD_LAYOUT_PRESETS:
         pid = preset["id"]

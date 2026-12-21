@@ -9,8 +9,8 @@ Everything is customizable from a native **GTK4 / Libadwaita Settings app** (`Su
 ## Highlights
 
 - **Literal Settings App (`Super + H`)** — Native GTK4/Libadwaita (0 MB RAM when closed) with sidebar sections:
-  - **Home:** Profile picture (syncs to Hyprlock/Greeter), **Custom Fastfetch logo**, **Anonymous IP Weather**, Timezone, System Language, Keyboard Layouts & IME (**Vietnamese Telex via `fcitx5-bamboo`** + English US/UK/AU), **Configurable Keybinds (with Record Keys)**, Power Profile, `matugen` auto-theming, and Low-RAM Hyprland mode.
-  - **Wallpaper:** Desktop, Lockscreen (`hyprlock`), and Greeter wallpaper pickers + **Smart Live Wallpaper Control** (pause on fullscreen, focused window, lockscreen, or low battery, configurable stop delay, **application whitelist**, FPS limit, playback speed, and audio volume/mute). Powered by an event-driven Hyprland `socket2.sock` IPC daemon using `SIGSTOP`/`SIGCONT` for **0% idle GPU/CPU and zero flicker**.
+  - **Home:** Profile picture (syncs to Hyprlock/Greeter), **Custom Fastfetch logo**, **Anonymous IP Weather**, Timezone, System Language, Keyboard Layouts & IME (**English US default** + 17 toggleable world/IME layouts including Vietnamese Telex `fcitx5-bamboo`, UK, AU, Japanese, Korean, Chinese, French, German, Spanish & more), **Configurable Keybinds (with Record Keys)**, Power Profile, `matugen` auto-theming, and Low-RAM Hyprland mode.
+  - **Wallpaper:** Desktop, Lockscreen (`hyprlock`), and Greeter wallpaper pickers + **Smart Live Wallpaper Control** (pause on fullscreen, focused window, lockscreen, or low battery, configurable stop delay, **application whitelist**, FPS limit, playback speed, and audio volume/mute). Powered by an event-driven Hyprland `socket2.sock` IPC daemon using `SIGSTOP`/`SIGCONT` for **0% idle GPU/CPU and zero flicker**. Includes a **5-wallpaper minimalist starter pack** in `assets/wallpapers/`.
   - **Screen:** Monitor layout, resolution, refresh rate, scale, rotation, VRR, **Blue Light Filter (`hyprsunset`)** with automatic start/end schedule, **Screen Recording** (`gpu-screen-recorder` with `wf-recorder` fallback + optional microphone toggle), and **Screenshot** (`grim` + `slurp` + `wl-copy` with Full/Active/Region modes and independent Copy-to-Clipboard & Save-to-File toggles).
   - **Dock:** Custom low-RAM GTK4 layer-shell dock with On/Off toggle, Floating/Edge style, Autohide, hover lift & click bounce animations, **drop apps/shortcuts/clipboard items directly onto the dock**, and **hold-and-drag reordering**.
   - **Waybar Visual Builder:** Live showcase preview at the top, **Top / Bottom / Left / Right** edge placement, **Fill / Float / Autohide (Float or Fill)** modes, Transparency slider, Workspaces count (default **8**, adjustable `1–10` and synced with Hyprland), and **two drag-and-drop boxes** (Active Bar ↔ Unused Modules). Ships cleanly with **Search, Settings, Workspaces** on the left, **Weather stacked above Time** in the middle, and **System Tray, Keyboard Layout, Volume, Bluetooth, Wi-Fi, Battery, Notifications** on the right—plus optional draggable **CPU, RAM, GPU, MPRIS Media Player, auto-hiding `cava`**, and **Blue Light toggle** modules.
@@ -21,6 +21,7 @@ Everything is customizable from a native **GTK4 / Libadwaita Settings app** (`Su
   - **About:** Full system specs (OS, distro, user, device model, CPU, GPU, storage, memory, and **battery life/health automatically shown only on laptops**), Doctor health check, Backup & 1-click Rollback, and Credits.
 - **Unified Slanted Carousel Wallpaper Selector (`Super + W`)** — Transparent fullscreen layer-shell slanted parallelogram carousel with an enlarged center focus card and a floating top pill bar (`All`, `Live ▶`, 8 main-color swatches, and `Search 🔍`), auto-combining **Steam Wallpaper Engine**, **GIFs**, and **Pictures**.
 - **Unified 3-Tab Launcher (`Super + D`)** — **Applications**, **File History** (opened / modified / new), and **Clipboard** (`cliphist`), with 1-click Pin-to-Dock.
+- **Out-of-the-Box Wayland & Fonts Polish** — Installs `xdg-desktop-portal-hyprland`, `xdg-desktop-portal-gtk`, `gnome-keyring`, `gvfs` + `ffmpegthumbnailer` + `sushi` (screen sharing, Nautilus thumbnails, Trash, MTP phone mounts), plus essential Nerd, Inter, Noto (CJK + Emoji + Vietnamese), DejaVu, and Liberation fonts.
 - **GitHub Auto-Update Notifications** — Background `systemd --user` timer checks `piss96/pee-dotfiles` for updates and displays an interactive desktop popup with **Update Now** (auto-backup + pull + re-apply) and **Later** (snooze).
 
 ---
@@ -34,7 +35,7 @@ All keybinds below can be customized directly in **Settings (`Super + H`) → Ho
 | `Super + H` | Open **pee-dotfiles Settings** |
 | `Super + W` | Open **Unified Wallpaper Selector** (Steam WE / GIF / Pictures) |
 | `Super + D` | Open **3-Tab Launcher** (Applications / History / Clipboard) |
-| `Super + 1` – `0` | Switch workspace (`1` to max workspaces set in Waybar, up to 10) |
+| `Super + 1` – `0` | Switch workspace (`1` to max workspaces set in Waybar, default 8, up to 10) |
 | `Super + Shift + 1` – `0` | Move active window to workspace |
 | `Alt + F4` | Kill active window |
 | `Ctrl + Alt + R` | Start / Stop screen recording |
@@ -57,7 +58,14 @@ cd ~/.local/share/pee-dotfiles/repo
 ./install.sh
 ```
 
-> **Tip:** Pass `--yes` for non-interactive setup, or `--skip-packages` to only link configs & scripts. Run `pee-doctor` anytime to inspect dependencies or roll back to a snapshot.
+Running `./install.sh` launches an interactive pre-install terminal menu before changing anything:
+1. **Install packages?** (`Y` / `N`)
+2. **Wallpaper packs?** (`Y` / `N`)
+3. **Keyboard layout** — opens a dedicated interactive layout picker (**Move** with `↑`/`↓`, **Enter** to toggle layouts, **S** then **Y** to confirm; defaults to **English (US)**)
+4. **Abort**
+5. **Confirm & Install**
+
+> **Non-interactive flags:** `./install.sh --yes` (optional: `--skip-packages`, `--no-wallpapers`, `--keyboards us,bamboo`). Run `pee-doctor` anytime to inspect dependencies or roll back to a snapshot.
 
 ---
 

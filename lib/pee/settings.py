@@ -69,10 +69,24 @@ NOTIFICATION_POSITIONS: list[tuple[str, str]] = [
 ]
 
 KEYBOARD_LAYOUT_PRESETS: list[dict[str, str]] = [
-    {"id": "bamboo", "label": "Vietnamese (Telex - Bamboo)", "xkb": "us", "variant": "", "im": "bamboo"},
-    {"id": "us", "label": "English (US)", "xkb": "us", "variant": "", "im": "keyboard-us"},
-    {"id": "gb", "label": "English (UK)", "xkb": "gb", "variant": "", "im": "keyboard-gb"},
-    {"id": "au", "label": "English (AU)", "xkb": "au", "variant": "", "im": "keyboard-au"},
+    {"id": "us", "label": "English (US)", "xkb": "us", "variant": "", "im": "keyboard-us", "code": "US", "pkg": ""},
+    {"id": "gb", "label": "English (UK)", "xkb": "gb", "variant": "", "im": "keyboard-gb", "code": "UK", "pkg": ""},
+    {"id": "au", "label": "English (AU)", "xkb": "au", "variant": "", "im": "keyboard-au", "code": "AU", "pkg": ""},
+    {"id": "bamboo", "label": "Vietnamese (Telex - Bamboo)", "xkb": "us", "variant": "", "im": "bamboo", "code": "VI", "pkg": "fcitx5-bamboo"},
+    {"id": "vn", "label": "Vietnamese (XKB)", "xkb": "vn", "variant": "", "im": "keyboard-vn", "code": "VN", "pkg": ""},
+    {"id": "jp", "label": "Japanese (Mozc)", "xkb": "jp", "variant": "", "im": "mozc", "code": "JP", "pkg": "fcitx5-mozc"},
+    {"id": "kr", "label": "Korean (Hangul)", "xkb": "kr", "variant": "", "im": "hangul", "code": "KR", "pkg": "fcitx5-hangul"},
+    {"id": "zh_pinyin", "label": "Chinese Simplified (Pinyin)", "xkb": "cn", "variant": "", "im": "pinyin", "code": "ZH", "pkg": "fcitx5-chinese-addons"},
+    {"id": "fr", "label": "French (AZERTY)", "xkb": "fr", "variant": "", "im": "keyboard-fr", "code": "FR", "pkg": ""},
+    {"id": "de", "label": "German (QWERTZ)", "xkb": "de", "variant": "", "im": "keyboard-de", "code": "DE", "pkg": ""},
+    {"id": "es", "label": "Spanish", "xkb": "es", "variant": "", "im": "keyboard-es", "code": "ES", "pkg": ""},
+    {"id": "pt", "label": "Portuguese (BR)", "xkb": "br", "variant": "", "im": "keyboard-br", "code": "PT", "pkg": ""},
+    {"id": "ru", "label": "Russian", "xkb": "ru", "variant": "", "im": "keyboard-ru", "code": "RU", "pkg": ""},
+    {"id": "it", "label": "Italian", "xkb": "it", "variant": "", "im": "keyboard-it", "code": "IT", "pkg": ""},
+    {"id": "pl", "label": "Polish", "xkb": "pl", "variant": "", "im": "keyboard-pl", "code": "PL", "pkg": ""},
+    {"id": "tr", "label": "Turkish (Q)", "xkb": "tr", "variant": "", "im": "keyboard-tr", "code": "TR", "pkg": ""},
+    {"id": "th", "label": "Thai", "xkb": "th", "variant": "", "im": "keyboard-th", "code": "TH", "pkg": ""},
+    {"id": "ar", "label": "Arabic", "xkb": "ara", "variant": "", "im": "keyboard-ara", "code": "AR", "pkg": ""},
 ]
 
 # Editable keybinds exposed in Home settings -> generates ~/.config/hypr/conf.d/user-keybinds.conf
@@ -115,7 +129,7 @@ def get_default_settings() -> dict[str, Any]:
             "avatar_path": "",
             "timezone": "Asia/Ho_Chi_Minh",
             "locale": "en_US.UTF-8",
-            "keyboard_layouts": ["us", "bamboo"],
+            "keyboard_layouts": ["us"],
             "default_keyboard": "us",
             "weather_enabled": True,
             "weather_unit": "C",

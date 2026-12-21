@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Interactive pre-install TUI for pee-dotfiles (zero external dependencies, pure Python curses).
+
+Main Menu:
+  1. Install packages?     [Y/N]
+  2. Wallpaper packs?      [Y/N]
+  3. Keyboard layout       -> opens dedicated Keyboard Layout screen (Move + Enter to toggle, S then Y to confirm)
+  4. Abort
+  5. Confirm & Install
+"""
+
+from __future__ import annotations
+
+import argparse
+import curses
+import json
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+# Support running directly via `python3 lib/pee/installer_tui.py`
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from pee.settings import KEYBOARD_LAYOUT_PRESETS
+else:
+    from .settings import KEYBOARD_LAYOUT_PRESETS
+
+EXIT_ABORT = 10
+
+
+@dataclass
+class InstallChoices:
+    install_packages: bool = True
+    install_wallpapers: bool = True
+    keyboards: list[str] = field(default_factory=lambda: ["us"])
+
+    def keyboard_summary(self) -> str:
+        label_map = {p["id"]: p["label"] for p in KEYBOARD_LAYOUT_PRESETS}
+        names = [label_map.get(k, k) for k in self.keyboards]
+        if len(names) <= 2:
+            return ", ".join(names)
+        return f"{names[0]}, {names[1]} (+{len(names) - 2} more)"
+
+    def to_dict(self) -> dict[str, Any]:
+        pkg_map = {p["id"]: p.get("pkg", "") for p in KEYBOARD_LAYOUT_PRESETS}
+        ime_pkgs = sorted({pkg_map[k] for k in self.keyboards if pkg_map.get(k)})
+        return {
+            "install_packages": self.install_packages,
+            "install_wallpapers": self.install_wallpapers,
+            "keyboards": list(self.keyboards),
+            "default_keyboard": self.keyboards[0] if self.keyboards else "us",
+            "ime_packages": ime_pkgs,
+        }
+
+
+def toggle_keyboard_selection(selected: list[str], layout_id: str) -> list[str]:
+    """Toggle a keyboard layout ID while guaranteeing at least one layout stays selected."""
+    out = list(selected)
+    if layout_id in out:
+        if len(out) > 1:
+            out.remove(layout_id)
+    else:
+        out.append(layout_id)
+    return out
+
+
+def _safe_addstr(stdscr: Any, y: int, x: int, text: str, attr: int = 0) -> None:
+    max_y, max_x = stdscr.getmaxyx()
+    if y < 0 or y >= max_y or x >= max_x:
+        return
+    clipped = text[: max(0, max_x - x - 1)]
+    if clipped:
+        try:
+            stdscr.addstr(y, x, clipped, attr)
+        except curses.error:
+            pass
+
+
+def _run_keyboard_screen(stdscr: Any, current: list[str]) -> list[str]:
+    """Dedicated terminal section for selecting keyboard layouts: arrows + Enter, S then Y to confirm."""
+    draft = list(current) if current else ["us"]
+    cursor = 0
+    scroll_top = 0
+    confirming_save = False
+    status_msg = ""
+
+    while True:
+        stdscr.erase()
+        max_y, max_x = stdscr.getmaxyx()
+
+        _safe_addstr(stdscr, 1, 3, "pee-dotfiles  •  Keyboard Layout & IME Selector", curses.A_BOLD | curses.color_pair(1))
+        _safe_addstr(stdscr, 2, 3, "─" * min(72, max_x - 6), curses.A_DIM)
+        _safe_addstr(
+            stdscr,
+            3,
+            3,
+            "Move: ↑/↓ (or j/k)   •   Select/Unselect: Enter   •   Save: S then Y   •   Back: Esc",
+            curses.A_DIM,
+        )
+
+        # Compute visible scrollable viewport
+        list_start_y = 5
+        footer_h = 5
+        visible_rows = max(4, max_y - list_start_y - footer_h)
+        if cursor < scroll_top:
+            scroll_top = cursor
+        elif cursor >= scroll_top + visible_rows:
+            scroll_top = cursor - visible_rows + 1
+
+        for row_idx in range(visible_rows):
+            idx = scroll_top + row_idx
+            if idx >= len(KEYBOARD_LAYOUT_PRESETS):
+                break
+            preset = KEYBOARD_LAYOUT_PRESETS[idx]
+            pid = preset["id"]
+            is_sel = pid in draft
+            is_cur = idx == cursor
+            mark = "[x]" if is_sel else "[ ]"
+            ime_note = f"  ({preset['pkg']})" if preset.get("pkg") else ""
+            default_note = "  [default]" if pid == "us" else ""
+            line = f" {'▸' if is_cur else ' '} {mark}  {preset['label']}{default_note}{ime_note}"
+            attr = curses.color_pair(2) | curses.A_BOLD if is_cur else (curses.color_pair(3) if is_sel else 0)
+            _safe_addstr(stdscr, list_start_y + row_idx, 3, line, attr)
+
+        # Bottom summary & S -> Y confirmation prompt
+        bar_y = max_y - 4
+        _safe_addstr(stdscr, bar_y, 3, "─" * min(72, max_x - 6), curses.A_DIM)
+        label_map = {p["id"]: p["label"] for p in KEYBOARD_LAYOUT_PRESETS}
+        selected_labels = ", ".join(label_map.get(k, k) for k in draft)
+        _safe_addstr(stdscr, bar_y + 1, 3, f"Selected ({len(draft)}): {selected_labels}", curses.color_pair(3))
+
+        if confirming_save:
+            _safe_addstr(
+                stdscr,
+                bar_y + 2,
+                3,
+                "Confirm saving these keyboard layouts? Press [Y] to confirm, [N] to keep editing.",
+                curses.A_BOLD | curses.color_pair(4),
+            )
+        elif status_msg:
+            _safe_addstr(stdscr, bar_y + 2, 3, status_msg, curses.color_pair(4))
+        else:
+            _safe_addstr(stdscr, bar_y + 2, 3, "Press [S] when ready to save and confirm.", curses.A_DIM)
+
+        stdscr.refresh()
+        ch = stdscr.getch()
+
+        if confirming_save:
+            if ch in (ord("y"), ord("Y")):
+                return draft
+            if ch in (ord("n"), ord("N"), 27):
+                confirming_save = False
+                status_msg = "Cancelled save — continue selecting layouts."
+            continue
+
+        if ch in (curses.KEY_UP, ord("k")):
+            cursor = (cursor - 1) % len(KEYBOARD_LAYOUT_PRESETS)
+            status_msg = ""
+        elif ch in (curses.KEY_DOWN, ord("j")):
+            cursor = (cursor + 1) % len(KEYBOARD_LAYOUT_PRESETS)
+            status_msg = ""
+        elif ch in (curses.KEY_ENTER, 10, 13, ord(" ")):
+            pid = KEYBOARD_LAYOUT_PRESETS[cursor]["id"]
+            before = len(draft)
+            draft = toggle_keyboard_selection(draft, pid)
+            if len(draft) == before and pid in draft:
+                status_msg = "At least one keyboard layout must stay selected."
+            else:
+                status_msg = ""
+        elif ch in (ord("s"), ord("S")):
+            confirming_save = True
+            status_msg = ""
+        elif ch in (27, ord("q"), ord("Q")):
+            return current
+
+
+def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
+    curses.curs_set(0)
+    curses.start_color()
+    curses.use_default_colors()
+    curses.init_pair(1, curses.COLOR_CYAN, -1)
+    curses.init_pair(2, curses.COLOR_BLACK, curses.COLOR_CYAN)
+    curses.init_pair(3, curses.COLOR_GREEN, -1)
+    curses.init_pair(4, curses.COLOR_YELLOW, -1)
+    curses.init_pair(5, curses.COLOR_RED, -1)
+
+    cursor = 0
+
+    while True:
+        stdscr.erase()
+        max_y, max_x = stdscr.getmaxyx()
+
+        _safe_addstr(stdscr, 1, 3, "pee-dotfiles Installer  •  Arch Linux + Hyprland", curses.A_BOLD | curses.color_pair(1))
+        _safe_addstr(stdscr, 2, 3, "Clean, minimalist, low-RAM desktop setup", curses.A_DIM)
+        _safe_addstr(stdscr, 3, 3, "─" * min(72, max_x - 6), curses.A_DIM)
+        _safe_addstr(stdscr, 4, 3, "Use ↑/↓ (or 1-5) and press Enter. Press Y/N on items 1 & 2 to toggle.", curses.A_DIM)
+
+        rows = [
+            ("1. Install packages?", "Y" if choices.install_packages else "N", choices.install_packages),
+            ("2. Wallpaper packs?", "Y" if choices.install_wallpapers else "N", choices.install_wallpapers),
+            ("3. Keyboard layout", choices.keyboard_summary(), True),
+            ("4. Abort", "Exit without installing", False),
+            ("5. Confirm & Install", "Start installation now", True),
+        ]
+
+        for idx, (label, val, positive) in enumerate(rows):
+            y = 6 + idx * 2
+            is_cur = idx == cursor
+            prefix = "▸ " if is_cur else "  "
+            text = f"{prefix}{label:<26} [ {val} ]" if idx < 3 else f"{prefix}{label:<26}   {val}"
+            if is_cur:
+                attr = curses.color_pair(2) | curses.A_BOLD
+            elif idx == 3:
+                attr = curses.color_pair(5)
+            elif idx == 4:
+                attr = curses.color_pair(3) | curses.A_BOLD
+            else:
+                attr = curses.color_pair(3) if positive else curses.color_pair(4)
+            _safe_addstr(stdscr, y, 3, text, attr)
+
+        _safe_addstr(stdscr, 17, 3, "─" * min(72, max_x - 6), curses.A_DIM)
+        _safe_addstr(
+            stdscr,
+            18,
+            3,
+            "Includes: Hyprland, Waybar (4-side), Kitty, Nautilus, Portals, Fonts & GTK4 Settings",
+            curses.A_DIM,
+        )
+
+        stdscr.refresh()
+        ch = stdscr.getch()
+
+        if ch in (curses.KEY_UP, ord("k")):
+            cursor = (cursor - 1) % 5
+        elif ch in (curses.KEY_DOWN, ord("j")):
+            cursor = (cursor + 1) % 5
+        elif ch in (ord("1"), ord("2"), ord("3"), ord("4"), ord("5")):
+            cursor = ch - ord("1")
+            if cursor == 0:
+                choices.install_packages = not choices.install_packages
+            elif cursor == 1:
+                choices.install_wallpapers = not choices.install_wallpapers
+            elif cursor == 2:
+                choices.keyboards = _run_keyboard_screen(stdscr, choices.keyboards)
+            elif cursor == 3:
+                return False
+            elif cursor == 4:
+                return True
+        elif ch in (ord("y"), ord("Y")):
+            if cursor == 0:
+                choices.install_packages = True
+            elif cursor == 1:
+                choices.install_wallpapers = True
+        elif ch in (ord("n"), ord("N")):
+            if cursor == 0:
+                choices.install_packages = False
+            elif cursor == 1:
+                choices.install_wallpapers = False
+        elif ch in (curses.KEY_ENTER, 10, 13, ord(" ")):
+            if cursor == 0:
+                choices.install_packages = not choices.install_packages
+            elif cursor == 1:
+                choices.install_wallpapers = not choices.install_wallpapers
+            elif cursor == 2:
+                choices.keyboards = _run_keyboard_screen(stdscr, choices.keyboards)
+            elif cursor == 3:
+                return False
+            elif cursor == 4:
+                return True
+        elif ch in (27, ord("q"), ord("Q")):
+            return False
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Interactive pre-install menu for pee-dotfiles")
+    parser.add_argument("--out", required=True, help="JSON path to write selected install options")
+    parser.add_argument("--install-packages", type=int, default=1)
+    parser.add_argument("--install-wallpapers", type=int, default=1)
+    parser.add_argument("--keyboards", default="us")
+    args = parser.parse_args()
+
+    kbs = [k.strip() for k in args.keyboards.split(",") if k.strip()] or ["us"]
+    choices = InstallChoices(
+        install_packages=bool(args.install_packages),
+        install_wallpapers=bool(args.install_wallpapers),
+        keyboards=kbs,
+    )
+
+    confirmed = curses.wrapper(_run_curses_menu, choices)
+    if not confirmed:
+        return EXIT_ABORT
+
+    out_path = Path(args.out)
+    out_path.write_text(json.dumps(choices.to_dict(), indent=2) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -34,7 +34,8 @@ class TestPeeDotfilesCore(unittest.TestCase):
         loaded = load_settings(settings_file)
         self.assertEqual(loaded["waybar"]["max_workspaces"], 6)
         self.assertEqual(loaded["waybar"]["mode"], "autohide-float")
-        self.assertIn("bamboo", loaded["home"]["keyboard_layouts"])
+        self.assertEqual(loaded["home"]["keyboard_layouts"], ["us"])
+        self.assertEqual(loaded["home"]["default_keyboard"], "us")
 
         # Removing battery from waybar moves it into unused modules
         loaded["waybar"]["modules_right"] = [m for m in loaded["waybar"]["modules_right"] if m != "battery"]
@@ -281,6 +282,31 @@ class TestPeeDotfilesCore(unittest.TestCase):
             self.assertNotIn("XF86MonBrightness", out)
         finally:
             gen.HYPR_CONF_D = orig_conf_d
+
+    def test_installer_tui_and_starter_wallpapers(self) -> None:
+        from pee.installer_tui import InstallChoices, toggle_keyboard_selection
+        from pee.settings import KEYBOARD_LAYOUT_PRESETS
+
+        # At least 15 selectable keyboard layouts, with English (US) first
+        self.assertGreaterEqual(len(KEYBOARD_LAYOUT_PRESETS), 15)
+        self.assertEqual(KEYBOARD_LAYOUT_PRESETS[0]["id"], "us")
+
+        # Toggling keeps at least one layout selected
+        sel = ["us"]
+        self.assertEqual(toggle_keyboard_selection(sel, "us"), ["us"])
+        sel = toggle_keyboard_selection(sel, "bamboo")
+        self.assertEqual(sel, ["us", "bamboo"])
+        sel = toggle_keyboard_selection(sel, "jp")
+        choices = InstallChoices(install_packages=True, install_wallpapers=True, keyboards=sel)
+        data = choices.to_dict()
+        self.assertEqual(data["default_keyboard"], "us")
+        self.assertIn("fcitx5-bamboo", data["ime_packages"])
+        self.assertIn("fcitx5-mozc", data["ime_packages"])
+
+        # Bundled starter wallpaper pack exists with 5 images
+        wp_dir = REPO_ROOT / "assets" / "wallpapers"
+        imgs = list(wp_dir.glob("*.jpg"))
+        self.assertEqual(len(imgs), 5)
 
 
 if __name__ == "__main__":

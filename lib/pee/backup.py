@@ -130,6 +130,10 @@ def run_doctor() -> list[dict[str, Any]]:
 
     # Core Hyprland stack
     check_bin("Hyprland", "Hyprland Compositor", True, "Install `hyprland`")
+    check_bin("kitty", "Kitty Terminal", True, "Install `kitty`")
+    check_bin("nautilus", "Nautilus Files", True, "Install `nautilus gvfs ffmpegthumbnailer`")
+    check_bin("gnome-keyring-daemon", "GNOME Keyring (Secrets)", False, "Install `gnome-keyring libsecret`")
+    check_bin("ffmpegthumbnailer", "Video Thumbnails (Nautilus)", False, "Install `ffmpegthumbnailer`")
     check_bin("waybar", "Waybar", True, "Install `waybar`")
     check_bin("swww", "swww Wallpaper Daemon", True, "Install `swww`")
     check_bin("swaync", "SwayNC Notifications", True, "Install `swaync`")
