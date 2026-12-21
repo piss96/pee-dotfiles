@@ -197,6 +197,14 @@ window.dock-window {
 """
 
 
+def load_css(provider: object, css: str) -> None:
+    """Load CSS text cleanly on GTK 4.12+ (load_from_string) with older GTK4 fallback."""
+    if hasattr(provider, "load_from_string"):
+        provider.load_from_string(css)  # type: ignore[attr-defined]
+    else:
+        provider.load_from_data(css.encode("utf-8"))  # type: ignore[attr-defined]
+
+
 def apply_css(display: object) -> None:
     import gi  # type: ignore
 
@@ -204,5 +212,5 @@ def apply_css(display: object) -> None:
     from gi.repository import Gtk  # type: ignore
 
     provider = Gtk.CssProvider()
-    provider.load_from_data(MINIMAL_CSS.encode("utf-8"))
+    load_css(provider, MINIMAL_CSS)
     Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)

@@ -11,6 +11,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GObject, Gtk  # type: ignore
 
 from ...settings import WAYBAR_MODULE_CATALOG, get_unused_waybar_modules
+from ..theme import load_css
 
 WAYBAR_POSITIONS: list[tuple[str, str]] = [
     ("top", "Top"),
@@ -111,8 +112,9 @@ def build_waybar_page(
         bar_preview.remove_css_class("waybar-showcase-float")
         bar_preview.remove_css_class("waybar-showcase-fill")
         bar_preview.add_css_class("waybar-showcase-float" if is_float else "waybar-showcase-fill")
-        preview_css_provider.load_from_data(
-            f".waybar-showcase-bar {{ background-color: rgba(20, 21, 28, {alpha:.2f}); }}".encode("utf-8")
+        load_css(
+            preview_css_provider,
+            f".waybar-showcase-bar {{ background-color: rgba(20, 21, 28, {alpha:.2f}); }}",
         )
         pos_label = dict(WAYBAR_POSITIONS).get(pos, pos.title())
         mode_caption.set_label(
@@ -313,7 +315,10 @@ def build_waybar_page(
 
         drag = Gtk.DragSource()
         drag.set_actions(Gdk.DragAction.MOVE)
-        drag.connect("prepare", lambda _s, _x, _y, mid=mod_id: Gdk.ContentProvider.new_for_value(mid))
+        drag.connect(
+            "prepare",
+            lambda _s, _x, _y, mid=mod_id: Gdk.ContentProvider.new_for_value(GObject.Value(GObject.TYPE_STRING, mid)),
+        )
         chip.add_controller(drag)
         return chip
 

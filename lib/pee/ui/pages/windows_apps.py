@@ -175,6 +175,17 @@ def build_windows_apps_page(
 
             cfg_b.connect("clicked", open_winecfg)
 
+            wt_b = Gtk.Button(icon_name="package-x-generic-symbolic", tooltip_text="Install extra Windows DLLs (winetricks)")
+            wt_b.add_css_class("flat")
+            wt_b.set_valign(Gtk.Align.CENTER)
+
+            def open_winetricks(_b: Gtk.Button, pref: str = str(info.get("prefix", ""))) -> None:
+                env = os.environ.copy()
+                env["WINEPREFIX"] = pref
+                subprocess.Popen(["winetricks", "--gui"], env=env)
+
+            wt_b.connect("clicked", open_winetricks)
+
             sc_b = Gtk.Button(icon_name="emblem-symbolic-link-symbolic", tooltip_text="Regenerate App Shortcut")
             sc_b.add_css_class("flat")
             sc_b.set_valign(Gtk.Align.CENTER)
@@ -198,6 +209,7 @@ def build_windows_apps_page(
             rm_b.connect("clicked", do_remove)
 
             row.add_suffix(play_b)
+            row.add_suffix(wt_b)
             row.add_suffix(cfg_b)
             row.add_suffix(sc_b)
             row.add_suffix(rm_b)

@@ -17,6 +17,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk  # type: ignore
 from ...paths import AVATAR_FILE, FACE_FILE
 from ...settings import ACCENT_COLOR_PRESETS, KEYBIND_DEFINITIONS, KEYBOARD_LAYOUT_PRESETS, get_default_keybinds
 from ...sysinfo import fetch_anonymous_weather, get_current_timezone, list_timezones
+from ..theme import load_css
 
 
 COMMON_LOCALES = [
@@ -369,7 +370,7 @@ def build_home_page(
         if chex.lower() == cur_acc:
             btn.add_css_class("color-swatch-active")
         prov = Gtk.CssProvider()
-        prov.load_from_data(f"button {{ background-color: {chex}; }}".encode("utf-8"))
+        load_css(prov, f"button {{ background-color: {chex}; }}")
         btn.get_style_context().add_provider(prov, Gtk.STYLE_PROVIDER_PRIORITY_USER)
         btn.connect("clicked", lambda _b, hx=chex, nm=cname: pick_accent(hx, nm))
         accent_btns[chex.lower()] = btn

@@ -81,7 +81,6 @@ def detect_pe_arch(exe_path: Path) -> str:
             if len(sig) < 6 or sig[:4] != b"PE\x00\x00":
                 return "win64"
             machine = struct.unpack_from("<H", sig, 4)[0]
-            # 0x014c = x86 (32-bit), 0x8664 = AMD64 (64-bit)
             if machine == 0x014C:
                 return "win32"
             return "win64"
@@ -89,14 +88,60 @@ def detect_pe_arch(exe_path: Path) -> str:
         return "win64"
 
 
+# Binary DLL import & runtime markers -> winetricks verbs to auto-download
+PE_DEP_SIGNATURES: list[tuple[tuple[bytes, ...], str]] = [
+    ((b"mscoree.dll", b"mscorlib"), "dotnet48"),
+    ((b"vcruntime140", b"msvcp140", b"vcruntime140_1"), "vcrun2022"),
+    ((b"msvcr120.dll", b"msvcp120.dll"), "vcrun2013"),
+    ((b"msvcr110.dll", b"msvcp110.dll"), "vcrun2012"),
+    ((b"msvcr100.dll", b"msvcp100.dll"), "vcrun2010"),
+    ((b"d3d12.dll",), "vkd3d"),
+    ((b"d3d11.dll", b"d3d10.dll", b"d3d9.dll"), "dxvk"),
+    ((b"d3dx9_",), "d3dx9"),
+    ((b"d3dcompiler_47",), "d3dcompiler_47"),
+    ((b"mfplat.dll", b"mfreadwrite.dll"), "mf"),
+    ((b"msxml6.dll",), "msxml6"),
+    ((b"riched20.dll",), "riched20"),
+    ((b"gdiplus.dll",), "gdiplus"),
+]
+
+
+def scan_exe_dependencies(exe_path: Path, max_bytes: int = 8 * 1024 * 1024) -> list[str]:
+    """Scan a Windows .exe/.msi binary for imported DLL signatures to auto-detect winetricks verbs."""
+    detected: list[str] = []
+    try:
+        size = exe_path.stat().st_size
+        with exe_path.open("rb") as fh:
+            if size <= max_bytes:
+                blob = fh.read().lower()
+            else:
+                half = max_bytes // 2
+                head = fh.read(half)
+                fh.seek(max(0, size - half))
+                tail = fh.read(half)
+                blob = (head + b"\n" + tail).lower()
+    except OSError:
+        return detected
+
+    for markers, verb in PE_DEP_SIGNATURES:
+        if any(m in blob for m in markers) and verb not in detected:
+            detected.append(verb)
+    return detected
+
+
 def guess_preset_for_exe(exe_path: Path) -> str:
-    """Heuristically guess the best dependency preset from filename/path."""
+    """Heuristically guess the best dependency preset from filename/path and binary imports."""
     lower = str(exe_path).lower()
     if any(k in lower for k in ("office", "winword", "excel", "powerpnt", "word201", "office201")):
         return "office_legacy"
     if any(k in lower for k in ("game", "steam", "epic", "unity", "unreal", "dx11", "dx12", "launcher")):
         return "game"
     if any(k in lower for k in ("dotnet", "wpf", "winforms")):
+        return "dotnet"
+    scanned = scan_exe_dependencies(exe_path)
+    if "vkd3d" in scanned:
+        return "game"
+    if "dotnet48" in scanned:
         return "dotnet"
     return "general"
 
@@ -278,6 +323,15 @@ def setup_and_register_exe(
     if runner == "umu" and not shutil.which("umu-run"):
         runner = "wine"
 
+    # Merge binary-detected PE DLL imports into preset verbs so missing runtimes auto-download!
+    scanned_verbs = scan_exe_dependencies(exe)
+    merged_verbs = list(preset.get("verbs", []))
+    for sv in scanned_verbs:
+        if sv not in merged_verbs:
+            merged_verbs.append(sv)
+    if scanned_verbs:
+        log(f"Auto-detected binary DLL dependencies: {', '.join(scanned_verbs)}")
+
     app_entry: dict[str, Any] = {
         "slug": slug,
         "name": display_name,
@@ -288,7 +342,7 @@ def setup_and_register_exe(
         "arch": arch,
         "winver": preset.get("winver", "win10"),
         "dpi": int(dpi),
-        "verbs": list(preset.get("verbs", [])),
+        "verbs": merged_verbs,
         "dll_overrides": dict(preset.get("dll_overrides", {})),
         "gamemode": preset_id == "game",
         "created_at": time.time(),

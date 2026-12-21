@@ -9,7 +9,16 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Clone repository (SHA-256 safe)
+        run: |
+          if [ -n "${GITHUB_HEAD_REF:-}" ]; then
+            git clone --depth=1 --branch "${GITHUB_HEAD_REF}" "https://github.com/${GITHUB_REPOSITORY}.git" .
+          else
+            git clone --depth=1 --branch "${GITHUB_REF_NAME:-main}" "https://github.com/${GITHUB_REPOSITORY}.git" .
+          fi
+          if [ -n "${GITHUB_SHA:-}" ]; then
+            git fetch --depth=1 origin "${GITHUB_SHA}" 2>/dev/null && git checkout -q "${GITHUB_SHA}" || true
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@v5

@@ -26,7 +26,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk  # type: ignore
 
 from ..settings import load_settings, save_settings
-from .theme import apply_css
+from .theme import apply_css, load_css
 
 
 _SAFE_OPS: dict[type[ast.AST], Any] = {
@@ -344,7 +344,7 @@ class LauncherApp(Adw.Application):
         apply_css(win.get_display())
         ln_alpha = max(0.45, min(1.0, float(ln.get("transparency", 0.90))))
         ln_css = Gtk.CssProvider()
-        ln_css.load_from_data(f".launcher-window {{ background-color: rgba(18, 19, 26, {ln_alpha:.2f}); }}".encode("utf-8"))
+        load_css(ln_css, f".launcher-window {{ background-color: rgba(18, 19, 26, {ln_alpha:.2f}); }}")
         win.get_style_context().add_provider(ln_css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)

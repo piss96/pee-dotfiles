@@ -39,7 +39,7 @@ if _LAYER_SHELL_LOADED:
         Gtk4LayerShell = None
 
 from ..settings import load_settings, save_settings
-from .theme import apply_css
+from .theme import apply_css, load_css
 
 
 def _parse_dropped_uri(uri_or_text: str) -> dict[str, Any] | None:
@@ -155,7 +155,7 @@ class PeeDockApp(Gtk.Application):
         bar_box.add_css_class("dock-bar")
         bar_box.add_css_class("dock-float" if floating else "dock-edge")
         bar_css = Gtk.CssProvider()
-        bar_css.load_from_data(f".dock-bar {{ background-color: rgba(18, 19, 26, {alpha:.2f}); }}".encode("utf-8"))
+        load_css(bar_css, f".dock-bar {{ background-color: rgba(18, 19, 26, {alpha:.2f}); }}")
         bar_box.get_style_context().add_provider(bar_css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
         self.bar_box = bar_box
 
@@ -305,7 +305,12 @@ class PeeDockApp(Gtk.Application):
             # Hold & drag source for reordering
             drag = Gtk.DragSource()
             drag.set_actions(Gdk.DragAction.MOVE)
-            drag.connect("prepare", lambda _s, _x, _y, iid=item_id: Gdk.ContentProvider.new_for_value(f"pee-dock-item:{iid}"))
+            drag.connect(
+                "prepare",
+                lambda _s, _x, _y, iid=item_id: Gdk.ContentProvider.new_for_value(
+                    GObject.Value(GObject.TYPE_STRING, f"pee-dock-item:{iid}")
+                ),
+            )
             btn.add_controller(drag)
 
             # Drop target on each item to reorder (or drop external item right here!)

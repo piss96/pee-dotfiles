@@ -49,6 +49,7 @@ if _LAYER_SHELL_LOADED:
 
 from ..settings import load_settings
 from ..wallpaper import COLOR_BUCKETS, WallpaperItem, filter_wallpapers, scan_wallpapers
+from .theme import load_css
 
 CAROUSEL_CSS = """
 window.wp-selector-window {
@@ -482,7 +483,7 @@ class WallpaperSelectorApp(Gtk.Application):
 
         # Load exact carousel CSS
         prov = Gtk.CssProvider()
-        prov.load_from_data(CAROUSEL_CSS.encode("utf-8"))
+        load_css(prov, CAROUSEL_CSS)
         Gtk.StyleContext.add_provider_for_display(win.get_display(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
         if Gtk4LayerShell is not None:
@@ -531,7 +532,7 @@ class WallpaperSelectorApp(Gtk.Application):
             sw = Gtk.Button(tooltip_text=f"Filter by {bucket.title()} (click again to clear)")
             sw.add_css_class("wp-swatch")
             sp = Gtk.CssProvider()
-            sp.load_from_data(f"button {{ background-color: {hex_color}; }}".encode("utf-8"))
+            load_css(sp, f"button {{ background-color: {hex_color}; }}")
             sw.get_style_context().add_provider(sp, Gtk.STYLE_PROVIDER_PRIORITY_USER)
             swatch_btns[bucket] = sw
             pill.append(sw)

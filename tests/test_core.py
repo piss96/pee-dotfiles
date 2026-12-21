@@ -239,26 +239,39 @@ class TestPeeDotfilesCore(unittest.TestCase):
         self.assertFalse(mod.is_within_schedule("20:00", "06:00", dt.datetime(2026, 12, 21, 14, 0)))
 
     def test_windows_exe_pe_detection_and_presets(self) -> None:
-        from pee.exe_manager import detect_pe_arch, guess_preset_for_exe
+        from pee.exe_manager import detect_pe_arch, guess_preset_for_exe, scan_exe_dependencies
 
-        # Build minimal synthetic 32-bit and 64-bit PE headers
-        def make_pe(path: Path, machine: int) -> None:
+        # Build minimal synthetic 32-bit and 64-bit PE headers with embedded DLL import names
+        def make_pe(path: Path, machine: int, extra: bytes = b"") -> None:
             buf = bytearray(128)
             buf[0:2] = b"MZ"
             struct.pack_into("<I", buf, 60, 64)
             buf[64:68] = b"PE\x00\x00"
             struct.pack_into("<H", buf, 68, machine)
-            path.write_bytes(bytes(buf))
+            path.write_bytes(bytes(buf) + extra)
 
         exe32 = self.tmp_path / "office2016_setup.exe"
         exe64 = self.tmp_path / "my_unity_game.exe"
-        make_pe(exe32, 0x014C)
-        make_pe(exe64, 0x8664)
+        exe_dotnet = self.tmp_path / "utility_tool.exe"
+        exe_dx12 = self.tmp_path / "render_demo.exe"
+        make_pe(exe32, 0x014C, b"MSVCR120.dll\x00riched20.dll\x00")
+        make_pe(exe64, 0x8664, b"d3d11.dll\x00vcruntime140.dll\x00")
+        make_pe(exe_dotnet, 0x8664, b"mscoree.dll\x00vcruntime140.dll\x00")
+        make_pe(exe_dx12, 0x8664, b"d3d12.dll\x00mfplat.dll\x00")
 
         self.assertEqual(detect_pe_arch(exe32), "win32")
         self.assertEqual(detect_pe_arch(exe64), "win64")
         self.assertEqual(guess_preset_for_exe(exe32), "office_legacy")
         self.assertEqual(guess_preset_for_exe(exe64), "game")
+        self.assertEqual(guess_preset_for_exe(exe_dotnet), "dotnet")
+        self.assertEqual(guess_preset_for_exe(exe_dx12), "game")
+        self.assertIn("vcrun2013", scan_exe_dependencies(exe32))
+        self.assertIn("riched20", scan_exe_dependencies(exe32))
+        self.assertIn("dxvk", scan_exe_dependencies(exe64))
+        self.assertIn("vcrun2022", scan_exe_dependencies(exe64))
+        self.assertIn("dotnet48", scan_exe_dependencies(exe_dotnet))
+        self.assertIn("vkd3d", scan_exe_dependencies(exe_dx12))
+        self.assertIn("mf", scan_exe_dependencies(exe_dx12))
 
     def test_perf_script_valid_bash(self) -> None:
         from pee.perf_manager import build_apply_script
@@ -357,16 +370,26 @@ class TestPeeDotfilesCore(unittest.TestCase):
         import pee.generators as gen
         from pee.settings import get_default_settings
 
-        # 1. Verify Hyprland windowrules match real GTK4 Wayland app_ids and include native blur layerrules
+        # 1. Verify Hyprland 0.53+ windowrules, layerrules, and 0.51+ gesture syntax (zero deprecated options)
         wr = (REPO_ROOT / "config" / "hypr" / "conf.d" / "windowrules.conf").read_text(encoding="utf-8")
         for app_id in ("dev\\.piss96\\.pee\\.Settings", "dev\\.piss96\\.pee\\.Launcher", "dev\\.piss96\\.pee\\.WallpaperSelector"):
             self.assertIn(app_id, wr)
-        self.assertIn("layerrule = blur, waybar", wr)
-        self.assertIn("layerrule = blur, pee-dock", wr)
+        self.assertIn("windowrule = ", wr)
+        self.assertIn("match:class ", wr)
+        self.assertIn("layerrule = blur on, ignore_alpha 0, match:namespace waybar", wr)
+        self.assertIn("layerrule = blur on, ignore_alpha 0, match:namespace pee-dock", wr)
+        self.assertIn("layerrule = no_anim on, match:namespace pee-wallpaper-selector", wr)
+        for deprecated in ("windowrulev2", "ignorezero", "suppressevent", "idleinhibit", "noborder", "noshadow", "noblur"):
+            self.assertNotIn(deprecated, wr)
 
-        # 2. Verify matugen stubs & user-autostart tray applets + scratchpad/power binds
-        orig = (gen.HYPR_CONF_D, gen.KITTY_DIR, gen.WAYBAR_DIR)
+        inp = (REPO_ROOT / "config" / "hypr" / "conf.d" / "input.conf").read_text(encoding="utf-8")
+        self.assertIn("gesture = 3, horizontal, workspace", inp)
+        self.assertNotIn("workspace_swipe", inp)
+
+        # 2. Verify matugen stubs, user-autostart tray applets, Hyprland 0.53+ look, Hyprlock 0.8+, and scratchpad/power binds
+        orig = (gen.HYPR_DIR, gen.HYPR_CONF_D, gen.KITTY_DIR, gen.WAYBAR_DIR)
         try:
+            gen.HYPR_DIR = self.tmp_path / "hypr"
             gen.HYPR_CONF_D = self.tmp_path / "hypr" / "conf.d"
             gen.KITTY_DIR = self.tmp_path / "kitty"
             gen.WAYBAR_DIR = self.tmp_path / "waybar"
@@ -379,11 +402,18 @@ class TestPeeDotfilesCore(unittest.TestCase):
             ua = gen.generate_user_autostart(s).read_text(encoding="utf-8")
             self.assertIn("nm-applet", ua)
             self.assertIn("udiskie", ua)
+            look_out = gen.generate_hypr_look(s).read_text(encoding="utf-8")
+            self.assertIn("windowrule = opacity 1.0 override 1.0 override, match:class ^(kitty)$", look_out)
+            self.assertNotIn("windowrulev2", look_out)
+            lock_out = gen.generate_hyprlock(s).read_text(encoding="utf-8")
+            self.assertIn("hide_cursor = true", lock_out)
+            self.assertNotIn("grace =", lock_out)
+            self.assertNotIn("no_fade_in =", lock_out)
             kb_out = gen.generate_hypr_keybinds(s).read_text(encoding="utf-8")
             self.assertIn("togglespecialworkspace, magic", kb_out)
             self.assertIn("pee-power-menu", kb_out)
         finally:
-            gen.HYPR_CONF_D, gen.KITTY_DIR, gen.WAYBAR_DIR = orig
+            gen.HYPR_DIR, gen.HYPR_CONF_D, gen.KITTY_DIR, gen.WAYBAR_DIR = orig
 
         # 3. Verify safe AST calculator logic (without importing GTK)
         import ast as _ast
