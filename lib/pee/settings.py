@@ -1,0 +1,320 @@
+"""Persistent user settings schema, defaults, and atomic JSON I/O."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from .paths import (
+    DEFAULT_RECORDINGS_DIR,
+    DEFAULT_SCREENSHOTS_DIR,
+    DEFAULT_STEAM_WORKSHOP_DIR,
+    DEFAULT_WALLPAPERS_DIR,
+    REPO_DIR,
+    SETTINGS_FILE,
+    ensure_dirs,
+)
+
+# All draggable Waybar modules and their human-readable labels/icons
+WAYBAR_MODULE_CATALOG: dict[str, dict[str, str]] = {
+    "hyprland/workspaces": {"label": "Workspaces", "icon": "󰖯", "preview": "1  2  3"},
+    "hyprland/window": {"label": "Active Window", "icon": "", "preview": "Terminal"},
+    "clock": {"label": "Clock", "icon": "", "preview": "14:30"},
+    "custom/weather": {"label": "Weather", "icon": "", "preview": "27°C"},
+    "mpris": {"label": "Media Player", "icon": "", "preview": "▶ Song"},
+    "custom/cava": {"label": "Audio Visualizer (Cava)", "icon": "󰺢", "preview": "▂▅▇▃▆"},
+    "custom/nightlight": {"label": "Blue Light Toggle", "icon": "", "preview": ""},
+    "tray": {"label": "System Tray", "icon": "󰀻", "preview": "󰀻"},
+    "wireplumber": {"label": "Audio", "icon": "", "preview": " 65%"},
+    "network": {"label": "Network", "icon": "", "preview": ""},
+    "bluetooth": {"label": "Bluetooth", "icon": "", "preview": ""},
+    "battery": {"label": "Battery & Power Profile", "icon": "", "preview": " 88%"},
+    "power-profiles-daemon": {"label": "Power Profile Icon", "icon": "", "preview": ""},
+    "cpu": {"label": "CPU", "icon": "", "preview": " 12%"},
+    "memory": {"label": "Memory", "icon": "", "preview": " 2.4G"},
+    "custom/notification": {"label": "Notifications", "icon": "", "preview": ""},
+    "custom/power": {"label": "Power Menu", "icon": "⏻", "preview": "⏻"},
+}
+
+SOUND_EVENTS: list[tuple[str, str, str]] = [
+    ("startup", "Startup / Login", "startup.wav"),
+    ("notification", "Notification", "notification.wav"),
+    ("screenshot", "Screenshot Captured", "shutter.wav"),
+    ("record_start", "Recording Started", "record_start.wav"),
+    ("record_stop", "Recording Stopped", "record_stop.wav"),
+    ("update", "Dotfiles Update Available", "update.wav"),
+    ("charger_plug", "Charger Plugged In", "plug_in.wav"),
+    ("charger_unplug", "Charger Unplugged", "plug_out.wav"),
+    ("usb", "USB / Device Connected", "device.wav"),
+    ("volume", "Volume Feedback", "tick.wav"),
+    ("error", "Error / Warning", "error.wav"),
+]
+
+NOTIFICATION_POSITIONS: list[tuple[str, str]] = [
+    ("top-left", "Top Left"),
+    ("top-center", "Above Middle (Top Center)"),
+    ("top-right", "Top Right"),
+    ("center", "Middle (Center)"),
+    ("bottom-left", "Bottom Left"),
+    ("bottom-center", "Below Middle (Bottom Center)"),
+    ("bottom-right", "Bottom Right"),
+]
+
+KEYBOARD_LAYOUT_PRESETS: list[dict[str, str]] = [
+    {"id": "bamboo", "label": "Vietnamese (Telex - Bamboo)", "xkb": "us", "variant": "", "im": "bamboo"},
+    {"id": "us", "label": "English (US)", "xkb": "us", "variant": "", "im": "keyboard-us"},
+    {"id": "gb", "label": "English (UK)", "xkb": "gb", "variant": "", "im": "keyboard-gb"},
+    {"id": "au", "label": "English (AU)", "xkb": "au", "variant": "", "im": "keyboard-au"},
+]
+
+
+def _default_sound_path(filename: str) -> str:
+    return str(REPO_DIR / "assets" / "sounds" / filename)
+
+
+def get_default_settings() -> dict[str, Any]:
+    """Return a fresh deep copy of default settings."""
+    return {
+        "schema_version": 1,
+        "home": {
+            "avatar_path": "",
+            "timezone": "Asia/Ho_Chi_Minh",
+            "locale": "en_US.UTF-8",
+            "keyboard_layouts": ["us", "bamboo"],
+            "default_keyboard": "us",
+            "weather_enabled": True,
+            "weather_unit": "C",
+            "power_profile": "balanced",
+            "auto_power_saver_on_battery": True,
+            "auto_theme_matugen": False,
+            "accent_color": "#89b4fa",
+            "low_ram_mode": False,
+            "fastfetch_logo_mode": "default",  # default | image | ascii
+            "fastfetch_logo_path": "",
+        },
+        "wallpaper": {
+            "pictures_dir": str(DEFAULT_WALLPAPERS_DIR),
+            "steam_workshop_dir": str(DEFAULT_STEAM_WORKSHOP_DIR),
+            "desktop": {
+                "type": "picture",  # picture | gif | wallpaper_engine
+                "source": "",
+                "title": "",
+                "preview": "",
+            },
+            "lockscreen": "",
+            "greeter": "",
+            "live": {
+                "pause_on_fullscreen": True,
+                "pause_on_focus": False,
+                "pause_on_battery_below": True,
+                "battery_threshold": 25,
+                "pause_on_lock": True,
+                "stop_delay_seconds": 2,
+                "whitelist": ["foot", "kitty", "alacritty", "waybar", "pee-dock"],
+                "fps": 30,
+                "playback_speed": 1.0,
+                "scaling": "fill",  # fill | stretch | fit | default
+                "mute_audio": True,
+                "volume": 30,
+            },
+        },
+        "screen": {
+            "monitors": {},  # name -> {resolution, refresh, scale, position, transform, vrr, disabled}
+            "nightlight": {
+                "enabled": False,
+                "temperature": 4200,
+                "schedule_enabled": True,
+                "start_time": "20:00",
+                "end_time": "06:00",
+            },
+            "recording": {
+                "backend": "auto",  # auto | gpu-screen-recorder | wf-recorder
+                "record_mic": False,
+                "record_system_audio": True,
+                "fps": 60,
+                "quality": "high",  # medium | high | very_high
+                "output_dir": str(DEFAULT_RECORDINGS_DIR),
+            },
+            "screenshot": {
+                "mode": "region",  # full | active | region
+                "copy_to_clipboard": True,
+                "save_to_file": True,
+                "open_annotator": False,
+                "output_dir": str(DEFAULT_SCREENSHOTS_DIR),
+            },
+        },
+        "dock": {
+            "enabled": True,
+            "floating": True,
+            "autohide": False,
+            "autohide_delay_ms": 400,
+            "position": "bottom",  # bottom | left | right
+            "icon_size": 42,
+            "transparency": 0.82,
+            "hover_animation": True,
+            "click_animation": True,
+            "items": [
+                {"id": "terminal", "type": "app", "name": "Terminal", "icon": "utilities-terminal", "exec": "pee-terminal"},
+                {"id": "files", "type": "app", "name": "Files", "icon": "system-file-manager", "exec": "thunar"},
+                {"id": "browser", "type": "app", "name": "Browser", "icon": "web-browser", "exec": "xdg-open https://"},
+                {"id": "wallpaper", "type": "shortcut", "name": "Wallpapers", "icon": "preferences-desktop-wallpaper", "exec": "pee-wallpaper-selector"},
+                {"id": "clipboard", "type": "clipboard", "name": "Clipboard", "icon": "edit-paste", "exec": "pee-launcher --tab clipboard"},
+                {"id": "settings", "type": "app", "name": "Settings", "icon": "preferences-system", "exec": "pee-settings"},
+            ],
+        },
+        "waybar": {
+            "mode": "float",  # fill | float | autohide-float | autohide-fill
+            "transparency": 0.85,
+            "max_workspaces": 10,
+            "height": 34,
+            "modules_left": [
+                "hyprland/workspaces",
+                "mpris",
+                "custom/cava",
+            ],
+            "modules_center": [
+                "clock",
+                "custom/weather",
+            ],
+            "modules_right": [
+                "custom/nightlight",
+                "tray",
+                "wireplumber",
+                "network",
+                "bluetooth",
+                "battery",
+                "custom/notification",
+                "custom/power",
+            ],
+        },
+        "tray": {
+            "icon_size": 16,
+            "spacing": 8,
+            "reverse_direction": False,
+            "show_network_applet": False,
+            "show_bluetooth_applet": False,
+            "show_fcitx_tray": True,
+            "show_udiskie": False,
+        },
+        "launcher": {
+            "default_tab": "applications",  # applications | history | clipboard
+            "show_applications": True,
+            "show_history": True,
+            "show_clipboard": True,
+            "width": 640,
+            "height": 480,
+            "transparency": 0.90,
+            "max_history_items": 40,
+            "history_dirs": [
+                str(Path.home() / "Documents"),
+                str(Path.home() / "Downloads"),
+                str(Path.home() / "Pictures"),
+                str(Path.home() / "Desktop"),
+            ],
+            "max_clipboard_items": 60,
+        },
+        "notifications": {
+            "position": "top-right",
+            "timeout_seconds": 5,
+            "dnd_mode": "off",  # off | dnd | sleep | disabled
+            "sleep_start": "23:00",
+            "sleep_end": "07:00",
+            "alerts": {
+                "dotfiles_updates": True,
+                "battery": True,
+                "capture": True,
+                "devices": True,
+                "windows_apps": True,
+                "system": True,
+            },
+            "muted_apps": [],
+            "updates": {
+                "auto_check": True,
+                "check_interval_minutes": 60,
+                "branch": "main",
+            },
+        },
+        "sounds": {
+            "enabled": True,
+            "volume": 80,
+            "events": {
+                event_id: {
+                    "enabled": True,
+                    "file": _default_sound_path(default_wav),
+                }
+                for event_id, _label, default_wav in SOUND_EVENTS
+            },
+        },
+        "windows_apps": {
+            "default_runner": "auto",  # auto | umu | wine
+            "default_preset": "general",
+            "auto_create_shortcut": True,
+            "default_dpi": 96,
+            "enable_gamemode": True,
+            "dxvk_hud": False,
+        },
+        "performance": {
+            "zram_enabled": True,
+            "sysctl_tuning": True,
+            "earlyoom_enabled": True,
+            "ananicy_enabled": True,
+            "gamemode_enabled": True,
+            "scx_scheduler": "none",  # none | scx_lavd | scx_bpfland | scx_rusty
+        },
+    }
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Recursively merge override into a deep copy of base."""
+    result = copy.deepcopy(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(result.get(k), dict):
+            result[k] = _deep_merge(result[k], v)
+        else:
+            result[k] = copy.deepcopy(v)
+    return result
+
+
+def load_settings(path: Path | None = None) -> dict[str, Any]:
+    """Load settings from disk, seamlessly filling any new defaults."""
+    target = path or SETTINGS_FILE
+    defaults = get_default_settings()
+    if not target.exists():
+        return defaults
+    try:
+        with target.open("r", encoding="utf-8") as fh:
+            user_data = json.load(fh)
+        if not isinstance(user_data, dict):
+            return defaults
+        return _deep_merge(defaults, user_data)
+    except (OSError, json.JSONDecodeError):
+        return defaults
+
+
+def save_settings(settings: dict[str, Any], path: Path | None = None) -> Path:
+    """Atomically write settings JSON to disk."""
+    ensure_dirs()
+    target = path or SETTINGS_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".settings-", suffix=".json", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(settings, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+        os.replace(tmp_name, target)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+    return target
+
+
+def get_unused_waybar_modules(settings: dict[str, Any]) -> list[str]:
+    """Return catalog modules not currently placed in left/center/right."""
+    wb = settings.get("waybar", {})
+    used = set(wb.get("modules_left", [])) | set(wb.get("modules_center", [])) | set(wb.get("modules_right", []))
+    return [m for m in WAYBAR_MODULE_CATALOG if m not in used]

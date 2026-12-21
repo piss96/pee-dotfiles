@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Minimalist GTK4 power/session popup for Waybar."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+
+def main() -> int:
+    try:
+        import gi  # type: ignore
+
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        from gi.repository import Adw, Gdk, Gtk  # type: ignore
+    except Exception:
+        print("GTK4/Libadwaita not available.", file=sys.stderr)
+        return 1
+
+    class PowerApp(Adw.Application):
+        def __init__(self) -> None:
+            super().__init__(application_id="dev.piss96.pee.PowerMenu")
+
+        def do_activate(self) -> None:
+            win = Adw.ApplicationWindow(application=self, title="Power")
+            win.set_default_size(340, 120)
+            win.set_resizable(False)
+
+            key_ctrl = Gtk.EventControllerKey()
+            key_ctrl.connect("key-pressed", lambda _c, keyval, *_: win.close() if keyval == Gdk.KEY_Escape else False)
+            win.add_controller(key_ctrl)
+
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            box.set_margin_top(18)
+            box.set_margin_bottom(18)
+            box.set_margin_start(18)
+            box.set_margin_end(18)
+            box.set_halign(Gtk.Align.CENTER)
+
+            actions = [
+                ("Lock", "system-lock-screen-symbolic", ["hyprlock"]),
+                ("Suspend", "weather-clear-night-symbolic", ["systemctl", "suspend"]),
+                ("Logout", "system-log-out-symbolic", ["hyprctl", "dispatch", "exit"]),
+                ("Reboot", "system-reboot-symbolic", ["systemctl", "reboot"]),
+                ("Shutdown", "system-shutdown-symbolic", ["systemctl", "poweroff"]),
+            ]
+
+            for label, icon, cmd in actions:
+                btn = Gtk.Button()
+                btn.add_css_class("flat")
+                inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                inner.append(Gtk.Image.new_from_icon_name(icon))
+                inner.append(Gtk.Label(label=label))
+                btn.set_child(inner)
+                btn.connect("clicked", lambda _b, c=cmd: (win.close(), subprocess.Popen(c)))
+                box.append(btn)
+
+            win.set_content(box)
+            win.present()
+
+    return PowerApp().run(None)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

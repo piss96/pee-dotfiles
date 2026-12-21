@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Low-overhead screen recorder (gpu-screen-recorder with automatic wf-recorder fallback)."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.paths import RECORDING_FILE_TRACKER, RECORDING_PID_FILE, ensure_dirs
+from pee.settings import load_settings
+from pee.sound import play_event
+
+
+def is_recording() -> int | None:
+    if not RECORDING_PID_FILE.exists():
+        return None
+    try:
+        pid = int(RECORDING_PID_FILE.read_text(encoding="utf-8").strip())
+        os.kill(pid, 0)
+        return pid
+    except (ValueError, ProcessLookupError, OSError):
+        RECORDING_PID_FILE.unlink(missing_ok=True)
+        return None
+
+
+def notify(title: str, body: str) -> None:
+    settings = load_settings()
+    if settings.get("notifications", {}).get("alerts", {}).get("capture", True) and shutil.which("notify-send"):
+        subprocess.Popen(["notify-send", "-a", "pee-dotfiles", "-i", "media-record", title, body])
+
+
+def stop_recording() -> int:
+    pid = is_recording()
+    if not pid:
+        return 0
+    try:
+        os.kill(pid, signal.SIGINT)
+        for _ in range(30):
+            time.sleep(0.1)
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+    except OSError:
+        pass
+    RECORDING_PID_FILE.unlink(missing_ok=True)
+    target = ""
+    if RECORDING_FILE_TRACKER.exists():
+        target = RECORDING_FILE_TRACKER.read_text(encoding="utf-8").strip()
+        RECORDING_FILE_TRACKER.unlink(missing_ok=True)
+
+    play_event("record_stop")
+    notify("Recording Saved", Path(target).name if target else "Screen recording stopped.")
+    return 0
+
+
+def start_recording() -> int:
+    ensure_dirs()
+    settings = load_settings()
+    rec = settings.get("screen", {}).get("recording", {})
+
+    backend = str(rec.get("backend", "auto"))
+    record_mic = bool(rec.get("record_mic", False))
+    record_sys = bool(rec.get("record_system_audio", True))
+    fps = int(rec.get("fps", 60))
+    quality = str(rec.get("quality", "high"))
+    out_dir = Path(str(rec.get("output_dir", "~/Videos/Recordings"))).expanduser()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    stamp = dt.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    out_file = out_dir / f"recording_{stamp}.mp4"
+
+    use_gsr = (backend == "gpu-screen-recorder") or (backend == "auto" and bool(shutil.which("gpu-screen-recorder")))
+    cmd: list[str] = []
+
+    if use_gsr and shutil.which("gpu-screen-recorder"):
+        cmd = [
+            "gpu-screen-recorder",
+            "-w",
+            "screen",
+            "-f",
+            str(fps),
+            "-q",
+            quality,
+            "-o",
+            str(out_file),
+        ]
+        if record_sys and record_mic:
+            cmd.extend(["-a", "default_output|default_input"])
+        elif record_sys:
+            cmd.extend(["-a", "default_output"])
+        elif record_mic:
+            cmd.extend(["-a", "default_input"])
+    elif shutil.which("wf-recorder"):
+        cmd = ["wf-recorder", "-f", str(out_file), "-r", str(fps)]
+        if record_mic or record_sys:
+            cmd.append("--audio")
+    else:
+        notify("Screen Recorder Missing", "Install `gpu-screen-recorder` or `wf-recorder`.")
+        return 1
+
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    RECORDING_PID_FILE.write_text(str(proc.pid), encoding="utf-8")
+    RECORDING_FILE_TRACKER.write_text(str(out_file), encoding="utf-8")
+
+    play_event("record_start")
+    audio_note = " + Mic" if record_mic else ""
+    notify("Recording Started", f"Press Ctrl+Alt+R to stop ({fps} FPS{audio_note})")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="pee-dotfiles screen recorder")
+    parser.add_argument("action", choices=["toggle", "start", "stop", "status"], default="toggle", nargs="?")
+    args = parser.parse_args()
+
+    if args.action == "status":
+        print("recording" if is_recording() else "idle")
+        return 0
+    if args.action == "stop":
+        return stop_recording()
+    if args.action == "start":
+        return 0 if is_recording() else start_recording()
+    # toggle
+    return stop_recording() if is_recording() else start_recording()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

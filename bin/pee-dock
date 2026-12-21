@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Launch the custom minimalist GTK4 layer-shell Dock."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.ui.dock_app import launch_dock
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="pee-dotfiles custom dock")
+    parser.add_argument("--if-enabled", action="store_true", help="Exit cleanly if dock.enabled is false")
+    args = parser.parse_args()
+    return launch_dock(only_if_enabled=args.if_enabled)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

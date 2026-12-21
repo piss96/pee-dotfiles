@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Launch the unified 3-tab Launcher (Super + D): Applications, History, Clipboard."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.ui.launcher_app import launch_launcher
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="pee-dotfiles Launcher")
+    parser.add_argument("--tab", choices=["applications", "history", "clipboard"], default=None)
+    args = parser.parse_args()
+    return launch_launcher(initial_tab=args.tab)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=pee-dotfiles Settings
+Comment=Customize Hyprland, Waybar, Wallpaper, Dock, Windows Apps, and Performance
+Exec=pee-settings
+Icon=preferences-system
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=dotfiles;hyprland;waybar;settings;wallpaper;

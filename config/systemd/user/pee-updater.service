@@ -1,0 +1,7 @@
+[Unit]
+Description=Check GitHub for pee-dotfiles updates and prompt Update or Later
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/pee-updater check

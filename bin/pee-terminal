@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Launch the lowest-RAM installed Wayland terminal
+for term in foot kitty alacritty wezterm ghostty xterm; do
+    if command -v "$term" >/dev/null 2>&1; then
+        exec "$term" "$@"
+    fi
+done
+notify-send -a "pee-dotfiles" "No terminal found" "Install foot, kitty, or alacritty."
+exit 1

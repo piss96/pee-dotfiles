@@ -1,0 +1,6 @@
+[Unit]
+Description=Evaluate pee-dotfiles Blue Light Filter (hyprsunset) schedule
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/pee-nightlight sync

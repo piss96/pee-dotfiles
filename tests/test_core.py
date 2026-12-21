@@ -1,0 +1,231 @@
+"""Automated unit and integration tests for pee-dotfiles."""
+
+from __future__ import annotations
+
+import datetime as dt
+import importlib.util
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "lib"))
+
+
+class TestPeeDotfilesCore(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp_path = Path(self.tmp.name)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_settings_roundtrip_and_merge(self) -> None:
+        from pee.settings import get_default_settings, get_unused_waybar_modules, load_settings, save_settings
+
+        settings_file = self.tmp_path / "settings.json"
+        # Write partial user settings and verify defaults are merged cleanly
+        settings_file.write_text(json.dumps({"waybar": {"max_workspaces": 6, "mode": "autohide-float"}}), encoding="utf-8")
+        loaded = load_settings(settings_file)
+        self.assertEqual(loaded["waybar"]["max_workspaces"], 6)
+        self.assertEqual(loaded["waybar"]["mode"], "autohide-float")
+        self.assertIn("bamboo", loaded["home"]["keyboard_layouts"])
+
+        # Removing battery from waybar moves it into unused modules
+        loaded["waybar"]["modules_right"] = [m for m in loaded["waybar"]["modules_right"] if m != "battery"]
+        unused = get_unused_waybar_modules(loaded)
+        self.assertIn("battery", unused)
+
+        save_settings(loaded, settings_file)
+        reloaded = load_settings(settings_file)
+        self.assertEqual(reloaded["waybar"]["max_workspaces"], 6)
+        self.assertNotIn("battery", reloaded["waybar"]["modules_right"])
+
+    def test_generators_produce_valid_configs(self) -> None:
+        import pee.generators as gen
+        import pee.paths as paths
+        from pee.settings import NOTIFICATION_POSITIONS, get_default_settings
+
+        # Redirect generated outputs into isolated temp dir
+        orig = (
+            gen.HYPR_DIR,
+            gen.HYPR_CONF_D,
+            gen.WAYBAR_DIR,
+            gen.SWAYNC_DIR,
+            gen.FASTFETCH_DIR,
+            gen.FCITX5_DIR,
+        )
+        try:
+            gen.HYPR_DIR = self.tmp_path / "hypr"
+            gen.HYPR_CONF_D = gen.HYPR_DIR / "conf.d"
+            gen.WAYBAR_DIR = self.tmp_path / "waybar"
+            gen.SWAYNC_DIR = self.tmp_path / "swaync"
+            gen.FASTFETCH_DIR = self.tmp_path / "fastfetch"
+            gen.FCITX5_DIR = self.tmp_path / "fcitx5"
+
+            settings = get_default_settings()
+            settings["waybar"]["max_workspaces"] = 7
+            settings["waybar"]["mode"] = "autohide-fill"
+            settings["waybar"]["transparency"] = 0.72
+            settings["home"]["keyboard_layouts"] = ["bamboo", "us", "gb", "au"]
+            settings["home"]["default_keyboard"] = "bamboo"
+            settings["home"]["low_ram_mode"] = True
+
+            # Workspaces
+            ws_file = gen.generate_hypr_workspaces(settings)
+            ws_txt = ws_file.read_text(encoding="utf-8")
+            self.assertIn("bind = $mainMod, 7, workspace, 7", ws_txt)
+            self.assertNotIn("workspace, 8", ws_txt)
+
+            # Low-RAM Hyprland look
+            look_txt = gen.generate_hypr_look(settings).read_text(encoding="utf-8")
+            self.assertIn("enabled = false", look_txt)
+
+            # Input + Fcitx5 Vietnamese Telex + EN US/UK/AU
+            _hi, fcitx_file = gen.generate_hypr_input_and_fcitx5(settings)
+            fcitx_txt = fcitx_file.read_text(encoding="utf-8")
+            self.assertIn("DefaultIM=bamboo", fcitx_txt)
+            self.assertIn("Name=keyboard-gb", fcitx_txt)
+            self.assertIn("Name=keyboard-au", fcitx_txt)
+
+            # Waybar JSON & CSS
+            wb_cfg, wb_css = gen.generate_waybar(settings)
+            wb_data = json.loads(wb_cfg.read_text(encoding="utf-8"))
+            self.assertTrue(wb_data["start_hidden"])
+            self.assertEqual(wb_data["hyprland/workspaces"]["persistent-workspaces"]["*"], 7)
+            self.assertEqual(wb_data["margin-top"], 0)
+            self.assertIn("rgba(20, 21, 28, 0.72)", wb_css.read_text(encoding="utf-8"))
+
+            # SwayNC across all 7 requested positions
+            for pos_id, _label in NOTIFICATION_POSITIONS:
+                settings["notifications"]["position"] = pos_id
+                s_cfg, s_css = gen.generate_swaync(settings)
+                parsed = json.loads(s_cfg.read_text(encoding="utf-8"))
+                self.assertIn(parsed["positionX"], ("left", "center", "right"))
+                self.assertIn(parsed["positionY"], ("top", "bottom"))
+                if pos_id == "center":
+                    self.assertIn("margin-top: 340px", s_css.read_text(encoding="utf-8"))
+
+            # Hyprlock & Fastfetch
+            hl = gen.generate_hyprlock(settings)
+            self.assertIn("input-field", hl.read_text(encoding="utf-8"))
+
+            custom_logo = self.tmp_path / "logo.txt"
+            custom_logo.write_text("PEE\n", encoding="utf-8")
+            settings["home"]["fastfetch_logo_mode"] = "ascii"
+            settings["home"]["fastfetch_logo_path"] = str(custom_logo)
+            ff = json.loads(gen.generate_fastfetch(settings).read_text(encoding="utf-8"))
+            self.assertEqual(ff["logo"]["source"], str(custom_logo))
+        finally:
+            (
+                gen.HYPR_DIR,
+                gen.HYPR_CONF_D,
+                gen.WAYBAR_DIR,
+                gen.SWAYNC_DIR,
+                gen.FASTFETCH_DIR,
+                gen.FCITX5_DIR,
+            ) = orig
+
+    def test_wallpaper_scanner_and_filters(self) -> None:
+        from pee.settings import get_default_settings
+        from pee.wallpaper import classify_rgb, filter_wallpapers, scan_wallpapers
+
+        self.assertEqual(classify_rgb(230, 30, 30), "red")
+        self.assertEqual(classify_rgb(30, 100, 240), "blue")
+        self.assertEqual(classify_rgb(12, 12, 16), "neutral")
+        self.assertEqual(classify_rgb(240, 242, 245), "neutral")
+
+        pics = self.tmp_path / "pics"
+        pics.mkdir()
+        steam = self.tmp_path / "431960"
+        we_item = steam / "123456789"
+        we_item.mkdir(parents=True)
+
+        # Create dummy files (1x1 PNG/GIF if PIL present, else empty stub)
+        (pics / "minimal_mountain.png").write_bytes(b"")
+        (pics / "neon_rain.gif").write_bytes(b"GIF89a")
+        (we_item / "project.json").write_text(json.dumps({"title": "Cyberpunk Rain", "preview": "preview.jpg"}), encoding="utf-8")
+        (we_item / "preview.jpg").write_bytes(b"")
+
+        settings = get_default_settings()
+        settings["wallpaper"]["pictures_dir"] = str(pics)
+        settings["wallpaper"]["steam_workshop_dir"] = str(steam)
+
+        items = scan_wallpapers(settings)
+        kinds = {i.kind for i in items}
+        self.assertEqual(kinds, {"wallpaper_engine", "gif", "picture"})
+        self.assertEqual(len(filter_wallpapers(items, live_filter="live")), 2)
+        self.assertEqual(len(filter_wallpapers(items, live_filter="static")), 1)
+        self.assertEqual(len(filter_wallpapers(items, query="cyberpunk")), 1)
+
+    def test_nightlight_overnight_schedule(self) -> None:
+        # Load pee-nightlight script as module to test schedule logic
+        nl_path = REPO_ROOT / "bin" / "pee-nightlight"
+        loader = importlib.machinery.SourceFileLoader("pee_nightlight_mod", str(nl_path))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+
+        self.assertTrue(mod.is_within_schedule("20:00", "06:00", dt.datetime(2026, 12, 21, 22, 30)))
+        self.assertTrue(mod.is_within_schedule("20:00", "06:00", dt.datetime(2026, 12, 21, 3, 15)))
+        self.assertFalse(mod.is_within_schedule("20:00", "06:00", dt.datetime(2026, 12, 21, 14, 0)))
+
+    def test_windows_exe_pe_detection_and_presets(self) -> None:
+        from pee.exe_manager import detect_pe_arch, guess_preset_for_exe
+
+        # Build minimal synthetic 32-bit and 64-bit PE headers
+        def make_pe(path: Path, machine: int) -> None:
+            buf = bytearray(128)
+            buf[0:2] = b"MZ"
+            struct.pack_into("<I", buf, 60, 64)
+            buf[64:68] = b"PE\x00\x00"
+            struct.pack_into("<H", buf, 68, machine)
+            path.write_bytes(bytes(buf))
+
+        exe32 = self.tmp_path / "office2016_setup.exe"
+        exe64 = self.tmp_path / "my_unity_game.exe"
+        make_pe(exe32, 0x014C)
+        make_pe(exe64, 0x8664)
+
+        self.assertEqual(detect_pe_arch(exe32), "win32")
+        self.assertEqual(detect_pe_arch(exe64), "win64")
+        self.assertEqual(guess_preset_for_exe(exe32), "office_legacy")
+        self.assertEqual(guess_preset_for_exe(exe64), "game")
+
+    def test_perf_script_valid_bash(self) -> None:
+        from pee.perf_manager import build_apply_script
+        from pee.settings import get_default_settings
+
+        script = build_apply_script(get_default_settings())
+        res = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_keybinds_match_user_spec(self) -> None:
+        kb = (REPO_ROOT / "config" / "hypr" / "conf.d" / "keybinds.conf").read_text(encoding="utf-8")
+        for expected in (
+            "$mainMod, W, exec, pee-wallpaper-selector",
+            "$mainMod, D, exec, pee-launcher",
+            "$mainMod, H, exec, pee-settings",
+            "ALT, F4, killactive",
+            "CTRL ALT, R, exec, pee-record toggle",
+            "$mainMod, Print, exec, pee-screenshot",
+            "$mainMod, Return, exec, pee-terminal",
+            "$mainMod, E, exec, thunar",
+            "$mainMod, F, fullscreen",
+            "$mainMod, V, togglefloating",
+            "$mainMod, L, exec, hyprlock",
+        ):
+            self.assertIn(expected, kb)
+        # Ensure media & brightness keys were intentionally NOT added
+        for forbidden in ("XF86Audio", "XF86MonBrightness"):
+            self.assertNotIn(forbidden, kb)
+
+
+if __name__ == "__main__":
+    unittest.main()

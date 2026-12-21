@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=pee-dotfiles Windows App Runner
+Comment=Automatically configure dependencies and run Windows .exe / .msi applications
+Exec=pee-exe-runner %f
+Icon=application-x-ms-dos-executable
+Terminal=false
+MimeType=application/x-ms-dos-executable;application/x-msdownload;application/vnd.microsoft.portable-executable;application/x-msi;
+Categories=System;Utility;
+NoDisplay=false

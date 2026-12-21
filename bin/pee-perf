@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""CachyOS-inspired CPU/RAM optimization and power profile CLI helper."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.perf_manager import build_apply_script, cycle_power_profile, get_optimization_status
+from pee.settings import load_settings, save_settings
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="pee-dotfiles performance optimizer")
+    parser.add_argument("action", choices=["status", "apply", "cycle-power-profile"], default="status", nargs="?")
+    args = parser.parse_args()
+
+    if args.action == "status":
+        print(json.dumps(get_optimization_status(), indent=2))
+        return 0
+
+    if args.action == "cycle-power-profile":
+        new_profile = cycle_power_profile()
+        if new_profile != "unavailable":
+            settings = load_settings()
+            settings["home"]["power_profile"] = new_profile
+            save_settings(settings)
+            if shutil.which("notify-send"):
+                subprocess.Popen(["notify-send", "-a", "pee-dotfiles", "Power Profile", f"Switched to {new_profile}"])
+        print(new_profile)
+        return 0
+
+    if args.action == "apply":
+        settings = load_settings()
+        script = build_apply_script(settings)
+        with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as tf:
+            tf.write(script)
+            script_path = tf.name
+        try:
+            cmd = ["pkexec", "bash", script_path] if shutil.which("pkexec") else ["sudo", "bash", script_path]
+            res = subprocess.run(cmd)
+            return res.returncode
+        finally:
+            Path(script_path).unlink(missing_ok=True)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

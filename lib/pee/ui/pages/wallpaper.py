@@ -1,0 +1,252 @@
+"""Wallpaper settings page: Desktop/Lockscreen/Greeter pickers & Live Wallpaper Engine/GIF pause rules."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from typing import Any, Callable
+
+import gi  # type: ignore
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gio, Gtk  # type: ignore
+
+
+def _get_running_hypr_classes() -> list[str]:
+    if not shutil.which("hyprctl"):
+        return []
+    try:
+        out = subprocess.check_output(["hyprctl", "clients", "-j"], text=True, stderr=subprocess.DEVNULL, timeout=2)
+        clients = json.loads(out)
+        classes = sorted({str(c.get("class") or "").strip() for c in clients if c.get("class")})
+        return classes
+    except Exception:
+        return []
+
+
+def build_wallpaper_page(
+    settings: dict[str, Any],
+    mark_dirty: Callable[[], None],
+    notify_toast: Callable[[str], None],
+    window: Gtk.Window,
+) -> Gtk.Widget:
+    page = Adw.PreferencesPage(title="Wallpaper", icon_name="preferences-desktop-wallpaper-symbolic")
+    wp = settings["wallpaper"]
+    live = wp["live"]
+
+    # ── 1. Desktop, Lockscreen, & Greeter Wallpapers ──────────────────────────
+    targets_group = Adw.PreferencesGroup(
+        title="Wallpaper Targets",
+        description="Pick wallpapers for your Desktop (Steam Wallpaper Engine / GIF / Pictures), Lockscreen, and Greeter.",
+    )
+
+    desk_info = wp.get("desktop", {})
+    desk_row = Adw.ActionRow(
+        title="Desktop Wallpaper",
+        subtitle=f"{desk_info.get('title') or desk_info.get('source') or 'Not set'} ({desk_info.get('type', 'picture')})",
+    )
+    open_sel_btn = Gtk.Button(label="Open Selector (Super+W)")
+    open_sel_btn.set_valign(Gtk.Align.CENTER)
+    open_sel_btn.add_css_class("suggested-action")
+    open_sel_btn.connect("clicked", lambda *_: subprocess.Popen(["pee-wallpaper-selector"]))
+    desk_row.add_suffix(open_sel_btn)
+    targets_group.add(desk_row)
+
+    def make_image_picker_row(title: str, key: str, daemon_cmd: str) -> Adw.ActionRow:
+        row = Adw.ActionRow(title=title, subtitle=str(wp.get(key) or "Using desktop wallpaper fallback"))
+        btn = Gtk.Button(label="Choose")
+        btn.set_valign(Gtk.Align.CENTER)
+
+        def on_pick(_b: Gtk.Button) -> None:
+            dialog = Gtk.FileDialog(title=f"Select {title}")
+
+            def done(dlg: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+                try:
+                    f = dlg.open_finish(res)
+                    if f and f.get_path():
+                        p = f.get_path()
+                        wp[key] = p
+                        row.set_subtitle(p)
+                        mark_dirty()
+                        subprocess.Popen(["pee-wallpaper-daemon", daemon_cmd, p])
+                        notify_toast(f"{title} updated")
+                except Exception:
+                    pass
+
+            dialog.open(window, None, done)
+
+        btn.connect("clicked", on_pick)
+        row.add_suffix(btn)
+        return row
+
+    targets_group.add(make_image_picker_row("Lockscreen Wallpaper (Hyprlock)", "lockscreen", "set-lockscreen"))
+    targets_group.add(make_image_picker_row("Greeter Wallpaper (Login Screen)", "greeter", "set-greeter"))
+    page.add(targets_group)
+
+    # ── 2. Live Wallpaper (Steam Wallpaper Engine & GIF) Smart Pause Behavior ─
+    live_group = Adw.PreferencesGroup(
+        title="Live Wallpaper Behavior (Wallpaper Engine & GIF)",
+        description="Uses Hyprland IPC events + SIGSTOP/SIGCONT to freeze live wallpapers at 0% CPU/GPU without flickering.",
+    )
+
+    sw_fs = Adw.SwitchRow(
+        title="Pause on Fullscreen App",
+        subtitle="Automatically freezes live wallpaper whenever a fullscreen window is active",
+        active=bool(live.get("pause_on_fullscreen", True)),
+    )
+    sw_fs.connect("notify::active", lambda r, *_: (live.__setitem__("pause_on_fullscreen", r.get_active()), mark_dirty()))
+    live_group.add(sw_fs)
+
+    sw_focus = Adw.SwitchRow(
+        title="Pause on Focused Application",
+        subtitle="Freezes live wallpaper whenever any non-whitelisted window is focused",
+        active=bool(live.get("pause_on_focus", False)),
+    )
+    sw_focus.connect("notify::active", lambda r, *_: (live.__setitem__("pause_on_focus", r.get_active()), mark_dirty()))
+    live_group.add(sw_focus)
+
+    sw_lock = Adw.SwitchRow(
+        title="Pause When Screen is Locked",
+        active=bool(live.get("pause_on_lock", True)),
+    )
+    sw_lock.connect("notify::active", lambda r, *_: (live.__setitem__("pause_on_lock", r.get_active()), mark_dirty()))
+    live_group.add(sw_lock)
+
+    sw_bat = Adw.SwitchRow(
+        title="Pause When Battery is Below Threshold",
+        subtitle="Saves laptop battery automatically while discharging",
+        active=bool(live.get("pause_on_battery_below", True)),
+    )
+    sw_bat.connect("notify::active", lambda r, *_: (live.__setitem__("pause_on_battery_below", r.get_active()), mark_dirty()))
+    live_group.add(sw_bat)
+
+    bat_adj = Gtk.Adjustment(value=int(live.get("battery_threshold", 25)), lower=5, upper=80, step_increment=5)
+    bat_row = Adw.SpinRow(title="Battery Threshold (%)", adjustment=bat_adj)
+    bat_row.connect("notify::value", lambda r, *_: (live.__setitem__("battery_threshold", int(r.get_value())), mark_dirty()))
+    live_group.add(bat_row)
+
+    delay_adj = Gtk.Adjustment(value=int(live.get("stop_delay_seconds", 2)), lower=0, upper=30, step_increment=1)
+    delay_row = Adw.SpinRow(
+        title="Stop Delay (seconds)",
+        subtitle="Grace period before freezing live wallpaper after switching windows",
+        adjustment=delay_adj,
+    )
+    delay_row.connect("notify::value", lambda r, *_: (live.__setitem__("stop_delay_seconds", int(r.get_value())), mark_dirty()))
+    live_group.add(delay_row)
+
+    # Playback FPS, Speed, Scaling & Audio
+    fps_vals = [15, 24, 30, 60, 0]
+    fps_labels = ["15 FPS (Ultra Low Power)", "24 FPS", "30 FPS (Balanced)", "60 FPS (Smooth)", "Unlimited"]
+    cur_fps = int(live.get("fps", 30))
+    fps_row = Adw.ComboRow(title="FPS Limit", model=Gtk.StringList.new(fps_labels))
+    fps_row.set_selected(fps_vals.index(cur_fps) if cur_fps in fps_vals else 2)
+    fps_row.connect("notify::selected", lambda r, *_: (live.__setitem__("fps", fps_vals[r.get_selected()]), mark_dirty()))
+    live_group.add(fps_row)
+
+    speed_adj = Gtk.Adjustment(value=float(live.get("playback_speed", 1.0)), lower=0.25, upper=2.0, step_increment=0.25)
+    speed_row = Adw.SpinRow(title="Playback Speed Multiplier", adjustment=speed_adj, digits=2)
+    speed_row.connect("notify::value", lambda r, *_: (live.__setitem__("playback_speed", round(r.get_value(), 2)), mark_dirty()))
+    live_group.add(speed_row)
+
+    scaling_vals = ["fill", "fit", "stretch", "default"]
+    scaling_row = Adw.ComboRow(title="Wallpaper Scaling", model=Gtk.StringList.new(["Fill", "Fit", "Stretch", "Default"]))
+    cur_sc = str(live.get("scaling", "fill"))
+    scaling_row.set_selected(scaling_vals.index(cur_sc) if cur_sc in scaling_vals else 0)
+    scaling_row.connect("notify::selected", lambda r, *_: (live.__setitem__("scaling", scaling_vals[r.get_selected()]), mark_dirty()))
+    live_group.add(scaling_row)
+
+    mute_sw = Adw.SwitchRow(title="Mute Wallpaper Engine Audio", active=bool(live.get("mute_audio", True)))
+    mute_sw.connect("notify::active", lambda r, *_: (live.__setitem__("mute_audio", r.get_active()), mark_dirty()))
+    live_group.add(mute_sw)
+
+    vol_adj = Gtk.Adjustment(value=int(live.get("volume", 30)), lower=0, upper=100, step_increment=5)
+    vol_row = Adw.SpinRow(title="Wallpaper Engine Volume (%)", adjustment=vol_adj)
+    vol_row.connect("notify::value", lambda r, *_: (live.__setitem__("volume", int(r.get_value())), mark_dirty()))
+    live_group.add(vol_row)
+    page.add(live_group)
+
+    # ── 3. Application Whitelist (Keep Live Wallpaper Running!) ───────────────
+    wl_group = Adw.PreferencesGroup(
+        title="Always-Play Application Whitelist",
+        description="Live wallpaper will NOT stop when these apps are focused, fullscreen, or on low battery (e.g., transparent terminals).",
+    )
+    wl_listbox = Gtk.ListBox()
+    wl_listbox.set_selection_mode(Gtk.SelectionMode.NONE)
+    wl_listbox.add_css_class("boxed-list")
+
+    def rebuild_whitelist() -> None:
+        while (child := wl_listbox.get_first_child()) is not None:
+            wl_listbox.remove(child)
+        for app_cls in list(live.get("whitelist", [])):
+            row = Adw.ActionRow(title=app_cls)
+            rm = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Remove")
+            rm.set_valign(Gtk.Align.CENTER)
+            rm.add_css_class("flat")
+
+            def on_rm(_b: Gtk.Button, target: str = app_cls) -> None:
+                live["whitelist"] = [x for x in live.get("whitelist", []) if x != target]
+                mark_dirty()
+                rebuild_whitelist()
+
+            rm.connect("clicked", on_rm)
+            row.add_suffix(rm)
+            wl_listbox.append(row)
+
+    rebuild_whitelist()
+
+    add_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    add_box.set_margin_top(8)
+    add_entry = Gtk.Entry(placeholder_text="Window class (e.g. kitty, foot, mpv)")
+    add_entry.set_hexpand(True)
+    add_btn = Gtk.Button(label="Add")
+    add_btn.add_css_class("suggested-action")
+
+    def add_class(name: str) -> None:
+        cleaned = name.strip()
+        if not cleaned:
+            return
+        cur = list(live.get("whitelist", []))
+        if cleaned not in cur:
+            cur.append(cleaned)
+            live["whitelist"] = cur
+            mark_dirty()
+            rebuild_whitelist()
+        add_entry.set_text("")
+
+    add_btn.connect("clicked", lambda *_: add_class(add_entry.get_text()))
+    add_entry.connect("activate", lambda *_: add_class(add_entry.get_text()))
+    add_box.append(add_entry)
+    add_box.append(add_btn)
+
+    # Quick-pick currently running Hyprland apps if available
+    running = _get_running_hypr_classes()
+    if running:
+        pick_run = Gtk.DropDown.new_from_strings(["Pick running app..."] + running)
+
+        def on_pick_run(dd: Gtk.DropDown, _p: Any) -> None:
+            idx = dd.get_selected()
+            if idx > 0:
+                add_class(running[idx - 1])
+                dd.set_selected(0)
+
+        pick_run.connect("notify::selected", on_pick_run)
+        add_box.append(pick_run)
+
+    wl_group.add(wl_listbox)
+    wl_group.add(add_box)
+    page.add(wl_group)
+
+    # ── 4. Wallpaper Source Directories ───────────────────────────────────────
+    src_group = Adw.PreferencesGroup(title="Source Folders")
+    pics_row = Adw.EntryRow(title="Pictures & GIFs Folder", text=str(wp.get("pictures_dir", "")))
+    pics_row.connect("changed", lambda r: (wp.__setitem__("pictures_dir", r.get_text()), mark_dirty()))
+    src_group.add(pics_row)
+
+    steam_row = Adw.EntryRow(title="Steam Wallpaper Engine Workshop Folder (431960)", text=str(wp.get("steam_workshop_dir", "")))
+    steam_row.connect("changed", lambda r: (wp.__setitem__("steam_workshop_dir", r.get_text()), mark_dirty()))
+    src_group.add(steam_row)
+    page.add(src_group)
+
+    return page

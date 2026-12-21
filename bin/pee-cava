@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Low-CPU Cava audio visualizer output for Waybar (auto-hides cleanly when silent)."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.paths import CAVA_DIR, REPO_DIR
+
+BARS = "▁▂▃▄▅▆▇█"
+
+
+def main() -> int:
+    if not shutil.which("cava"):
+        return 0
+
+    cfg = CAVA_DIR / "waybar.conf"
+    if not cfg.exists():
+        cfg = REPO_DIR / "config" / "cava" / "waybar.conf"
+    if not cfg.exists():
+        return 0
+
+    proc = subprocess.Popen(
+        ["cava", "-p", str(cfg)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        bufsize=1,
+    )
+    if not proc.stdout:
+        return 1
+
+    silent_frames = 0
+    was_hidden = True
+
+    try:
+        for line in proc.stdout:
+            vals = [int(x) for x in line.strip().split(";") if x.isdigit()]
+            if not vals or all(v == 0 for v in vals):
+                silent_frames += 1
+                if silent_frames >= 12 and not was_hidden:
+                    print("", flush=True)
+                    was_hidden = True
+                continue
+
+            silent_frames = 0
+            was_hidden = False
+            glyphs = "".join(BARS[min(len(BARS) - 1, max(0, v))] for v in vals)
+            print(glyphs, flush=True)
+    except (KeyboardInterrupt, BrokenPipeError):
+        pass
+    finally:
+        proc.terminate()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Anonymous IP weather reporter for Waybar and CLI."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.settings import load_settings
+from pee.sysinfo import fetch_anonymous_weather
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Anonymous weather report for pee-dotfiles")
+    parser.add_argument("--waybar", action="store_true", help="Print Waybar JSON")
+    parser.add_argument("--refresh", action="store_true", help="Bypass 15m cache")
+    args = parser.parse_args()
+
+    settings = load_settings()
+    home = settings.get("home", {})
+    if not home.get("weather_enabled", True):
+        if args.waybar:
+            print(json.dumps({"text": "", "tooltip": ""}))
+        return 0
+
+    unit = str(home.get("weather_unit", "C"))
+    wx = fetch_anonymous_weather(unit=unit, force_refresh=args.refresh)
+
+    if args.waybar:
+        if not wx.get("ok"):
+            print(json.dumps({"text": " --", "tooltip": wx.get("condition", "Weather offline")}))
+        else:
+            sym = wx["symbol"]
+            text = f"{wx['icon']} {wx['temp']}{sym}"
+            tooltip = (
+                f"{wx['location']}\n"
+                f"{wx['condition']} • Feels like {wx['feels_like']}{sym}\n"
+                f"Humidity {wx['humidity']}% • Wind {wx['wind_kph']} km/h\n"
+                f"(Anonymous IP lookup • Click to refresh)"
+            )
+            print(json.dumps({"text": text, "tooltip": tooltip}))
+    else:
+        print(json.dumps(wx, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

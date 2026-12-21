@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""Regenerate all managed configs from ~/.config/pee-dotfiles/settings.json and reload services."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.generators import apply_all
+from pee.settings import load_settings
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Apply pee-dotfiles settings")
+    parser.add_argument("--no-reload", action="store_true", help="Only generate config files without reloading daemons")
+    args = parser.parse_args()
+
+    settings = load_settings()
+    generated = apply_all(settings, reload_services=not args.no_reload)
+    for k, v in generated.items():
+        print(f"  [ok] {k}: {v}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

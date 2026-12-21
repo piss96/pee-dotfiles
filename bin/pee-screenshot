@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Minimalist Wayland screenshot utility (grim + slurp + wl-copy) driven by Screen settings."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.settings import load_settings
+from pee.sound import play_event
+
+
+def get_active_window_geometry() -> str | None:
+    if not shutil.which("hyprctl"):
+        return None
+    try:
+        out = subprocess.check_output(["hyprctl", "activewindow", "-j"], text=True, stderr=subprocess.DEVNULL, timeout=2)
+        win = json.loads(out)
+        at = win.get("at")
+        size = win.get("size")
+        if at and size and size[0] > 0 and size[1] > 0:
+            return f"{at[0]},{at[1]} {size[0]}x{size[1]}"
+    except Exception:
+        pass
+    return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="pee-dotfiles screenshot tool")
+    parser.add_argument("--mode", choices=["full", "active", "region"], default=None)
+    args = parser.parse_args()
+
+    settings = load_settings()
+    sc = settings.get("screen", {}).get("screenshot", {})
+    alerts = settings.get("notifications", {}).get("alerts", {})
+
+    mode = args.mode or str(sc.get("mode", "region"))
+    copy_clip = bool(sc.get("copy_to_clipboard", True))
+    save_file = bool(sc.get("save_to_file", True))
+    open_annotator = bool(sc.get("open_annotator", False))
+    out_dir = Path(str(sc.get("output_dir", "~/Pictures/Screenshots"))).expanduser()
+
+    if not copy_clip and not save_file:
+        copy_clip = True
+
+    if not shutil.which("grim"):
+        print("Error: `grim` is required for screenshots.", file=sys.stderr)
+        return 1
+
+    geom: str | None = None
+    if mode == "region":
+        if not shutil.which("slurp"):
+            print("Error: `slurp` is required for region screenshots.", file=sys.stderr)
+            return 1
+        res = subprocess.run(["slurp", "-d", "-b", "#14151c66", "-c", "#89b4faff"], capture_output=True, text=True)
+        if res.returncode != 0 or not res.stdout.strip():
+            return 0  # User cancelled with Esc
+        geom = res.stdout.strip()
+    elif mode == "active":
+        geom = get_active_window_geometry()
+
+    grim_cmd = ["grim"]
+    if geom:
+        grim_cmd.extend(["-g", geom])
+    grim_cmd.append("-")
+
+    img_proc = subprocess.run(grim_cmd, capture_output=True)
+    if img_proc.returncode != 0 or not img_proc.stdout:
+        return 1
+    png_bytes = img_proc.stdout
+
+    saved_path: Path | None = None
+    if save_file:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        stamp = dt.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        saved_path = out_dir / f"screenshot_{stamp}.png"
+        saved_path.write_bytes(png_bytes)
+
+    if copy_clip and shutil.which("wl-copy"):
+        subprocess.run(["wl-copy", "--type", "image/png"], input=png_bytes, check=False)
+
+    play_event("screenshot")
+
+    if alerts.get("capture", True) and shutil.which("notify-send"):
+        parts = []
+        if copy_clip:
+            parts.append("Copied to clipboard")
+        if saved_path:
+            parts.append(f"Saved: {saved_path.name}")
+        notify_cmd = ["notify-send", "-a", "pee-dotfiles", "Screenshot Captured", " • ".join(parts)]
+        if saved_path:
+            notify_cmd.extend(["-i", str(saved_path)])
+        subprocess.Popen(notify_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    if open_annotator and shutil.which("satty"):
+        satty_cmd = ["satty", "--filename", str(saved_path) if saved_path else "-"]
+        if saved_path:
+            subprocess.Popen(satty_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        else:
+            p = subprocess.Popen(satty_cmd, stdin=subprocess.PIPE, start_new_session=True)
+            if p.stdin:
+                p.stdin.write(png_bytes)
+                p.stdin.close()
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

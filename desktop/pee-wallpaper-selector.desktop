@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Wallpaper Selector
+Comment=Pick Steam Wallpaper Engine, GIF, and Picture wallpapers with Live & Color filters
+Exec=pee-wallpaper-selector
+Icon=preferences-desktop-wallpaper
+Terminal=false
+Categories=Settings;Graphics;
+Keywords=wallpaper;steam;gif;swww;

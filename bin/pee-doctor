@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Health check ('Doctor'), backup, and 1-click rollback CLI for pee-dotfiles."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.backup import create_backup, list_backups, restore_backup, run_doctor
+from pee.generators import apply_all
+from pee.settings import load_settings
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="pee-dotfiles health check & backup/rollback")
+    sub = parser.add_subparsers(dest="cmd")
+    sub.add_parser("check", help="Run health check")
+    p_bak = sub.add_parser("backup", help="Create a config backup snapshot")
+    p_bak.add_argument("--reason", default="manual")
+    sub.add_parser("list-backups", help="List available backups")
+    p_rb = sub.add_parser("rollback", help="Restore a backup snapshot by name or 'latest'")
+    p_rb.add_argument("snapshot", default="latest", nargs="?")
+    parser.add_argument("--json", action="store_true", dest="as_json")
+
+    args = parser.parse_args()
+    cmd = args.cmd or "check"
+
+    if cmd == "check":
+        checks = run_doctor()
+        if args.as_json:
+            print(json.dumps(checks, indent=2))
+            return 0
+        symbols = {"ok": "✓", "warn": "!", "error": "✗"}
+        for c in checks:
+            print(f"[{symbols.get(c['status'], '?')}] ({c['category']}) {c['name']}: {c['detail']}")
+        return 0
+
+    if cmd == "backup":
+        path = create_backup(reason=args.reason)
+        print(f"Backup created: {path}")
+        return 0
+
+    if cmd == "list-backups":
+        snaps = list_backups()
+        if args.as_json:
+            print(json.dumps(snaps, indent=2))
+            return 0
+        for s in snaps:
+            print(f"{s['name']}  (commit {s.get('repo_commit', '?')}, items: {', '.join(s.get('items', []))})")
+        return 0
+
+    if cmd == "rollback":
+        snaps = list_backups()
+        if not snaps:
+            print("No backups available.", file=sys.stderr)
+            return 1
+        target = snaps[0]["path"] if args.snapshot == "latest" else next(
+            (s["path"] for s in snaps if s["name"] == args.snapshot or s["path"] == args.snapshot),
+            None,
+        )
+        if not target:
+            print(f"Backup not found: {args.snapshot}", file=sys.stderr)
+            return 1
+        restored = restore_backup(target)
+        apply_all(load_settings(), reload_services=True)
+        print(f"Restored {', '.join(restored)} from {Path(target).name}")
+        return 0
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

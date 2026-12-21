@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""GitHub update checker & interactive Update / Later notifier for pee-dotfiles."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee import __repo__
+from pee.backup import create_backup, get_repo_head
+from pee.generators import apply_all
+from pee.paths import REPO_DIR, UPDATE_STATE_FILE, ensure_dirs
+from pee.settings import load_settings
+from pee.sound import play_event
+
+
+def load_state() -> dict[str, Any]:
+    if not UPDATE_STATE_FILE.exists():
+        return {}
+    try:
+        return json.loads(UPDATE_STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_state(state: dict[str, Any]) -> None:
+    UPDATE_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    UPDATE_STATE_FILE.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+
+
+def get_local_sha() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "-C", str(REPO_DIR), "rev-parse", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def fetch_remote_latest(branch: str = "main") -> dict[str, str] | None:
+    """Query GitHub API for latest commit on the configured branch."""
+    url = f"https://api.github.com/repos/{__repo__}/commits/{branch}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "pee-dotfiles-updater/1.0",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        sha = str(data.get("sha", ""))
+        msg = str(data.get("commit", {}).get("message", "")).splitlines()[0]
+        if sha:
+            return {"sha": sha, "short": sha[:7], "message": msg}
+    except (urllib.error.URLError, json.JSONDecodeError, TimeoutError, OSError):
+        pass
+    return None
+
+
+def perform_update(branch: str = "main") -> tuple[bool, str]:
+    """Safely backup configs, pull latest repo commits, and re-apply user settings."""
+    ensure_dirs()
+    backup_path = create_backup(reason="pre-update")
+
+    try:
+        subprocess.run(["git", "-C", str(REPO_DIR), "fetch", "origin", branch], check=True, timeout=30)
+        res = subprocess.run(
+            ["git", "-C", str(REPO_DIR), "pull", "--ff-only", "origin", branch],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if res.returncode != 0:
+            return False, f"Git pull failed: {res.stderr.strip() or res.stdout.strip()}"
+
+        # Ensure all bin/ scripts remain linked in ~/.local/bin
+        local_bin = Path.home() / ".local" / "bin"
+        local_bin.mkdir(parents=True, exist_ok=True)
+        for script in (REPO_DIR / "bin").iterdir():
+            if script.is_file():
+                script.chmod(0o755)
+                link = local_bin / script.name
+                if link.is_symlink() or link.exists():
+                    link.unlink()
+                link.symlink_to(script)
+
+        # Regenerate configs from user's preserved settings.json
+        settings = load_settings()
+        apply_all(settings, reload_services=True)
+
+        new_head = get_repo_head()
+        state = load_state()
+        state["last_updated_sha"] = get_local_sha()
+        state["last_updated_at"] = time.time()
+        state.pop("snoozed_sha", None)
+        save_state(state)
+
+        if shutil.which("notify-send"):
+            subprocess.Popen(
+                [
+                    "notify-send",
+                    "-a",
+                    "pee-dotfiles",
+                    "-i",
+                    "software-update-available",
+                    "pee-dotfiles Updated",
+                    f"Updated cleanly to {new_head}. Your custom settings were preserved.\nBackup: {backup_path.name}",
+                ]
+            )
+        return True, f"Updated to {new_head} (backup saved at {backup_path.name})"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+
+
+def prompt_user_update(remote: dict[str, str], branch: str) -> str:
+    """Show desktop notification popup with 'Update' and 'Later' action buttons."""
+    play_event("update")
+    title = f"pee-dotfiles Update Available ({remote['short']})"
+    body = f"{remote['message'] or 'New changes pushed to GitHub.'}\nYour personal settings will stay intact."
+
+    if shutil.which("notify-send"):
+        try:
+            proc = subprocess.run(
+                [
+                    "notify-send",
+                    "-a",
+                    "pee-dotfiles",
+                    "-i",
+                    "software-update-available",
+                    "-u",
+                    "normal",
+                    "-t",
+                    "0",
+                    "--action=update=Update Now",
+                    "--action=later=Later",
+                    "--wait",
+                    title,
+                    body,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+            choice = proc.stdout.strip()
+            if choice == "update":
+                return "update"
+            return "later"
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    return "later"
+
+
+def check_and_notify(force: bool = False, quiet_if_uptodate: bool = True) -> int:
+    settings = load_settings()
+    alerts = settings.get("notifications", {}).get("alerts", {})
+    upd_cfg = settings.get("notifications", {}).get("updates", {})
+    if not force and not alerts.get("dotfiles_updates", True):
+        return 0
+
+    branch = str(upd_cfg.get("branch", "main"))
+    local_sha = get_local_sha()
+    remote = fetch_remote_latest(branch)
+    if not remote:
+        if not quiet_if_uptodate:
+            print("Could not reach GitHub to check for updates.")
+        return 1
+
+    if local_sha and remote["sha"] == local_sha:
+        if not quiet_if_uptodate:
+            print(f"Up to date ({local_sha[:7]}).")
+        return 0
+
+    state = load_state()
+    # Respect 'Later' snooze for 6 hours unless force-checked
+    if not force and state.get("snoozed_sha") == remote["sha"]:
+        if time.time() - float(state.get("snoozed_at", 0)) < 6 * 3600:
+            return 0
+
+    choice = prompt_user_update(remote, branch)
+    if choice == "update":
+        ok, msg = perform_update(branch)
+        print(msg)
+        return 0 if ok else 1
+    else:
+        state["snoozed_sha"] = remote["sha"]
+        state["snoozed_at"] = time.time()
+        save_state(state)
+        return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="pee-dotfiles GitHub auto-updater")
+    parser.add_argument("action", choices=["check", "status", "update"], default="check", nargs="?")
+    parser.add_argument("--force", action="store_true", help="Ignore snooze and notify immediately")
+    args = parser.parse_args()
+
+    settings = load_settings()
+    branch = str(settings.get("notifications", {}).get("updates", {}).get("branch", "main"))
+
+    if args.action == "status":
+        local_sha = get_local_sha()
+        remote = fetch_remote_latest(branch)
+        out = {
+            "local": local_sha[:7] if local_sha else "unknown",
+            "remote": remote["short"] if remote else "offline",
+            "message": remote["message"] if remote else "",
+            "update_available": bool(remote and local_sha and remote["sha"] != local_sha),
+        }
+        print(json.dumps(out))
+        return 0
+
+    if args.action == "update":
+        ok, msg = perform_update(branch)
+        print(msg)
+        return 0 if ok else 1
+
+    return check_and_notify(force=args.force, quiet_if_uptodate=not args.force)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
