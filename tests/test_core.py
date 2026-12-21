@@ -353,6 +353,54 @@ class TestPeeDotfilesCore(unittest.TestCase):
         res = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
         self.assertEqual(res.returncode, 0, res.stderr)
 
+    def test_windowrules_matugen_tray_and_safe_math(self) -> None:
+        import pee.generators as gen
+        from pee.settings import get_default_settings
+
+        # 1. Verify Hyprland windowrules match real GTK4 Wayland app_ids and include native blur layerrules
+        wr = (REPO_ROOT / "config" / "hypr" / "conf.d" / "windowrules.conf").read_text(encoding="utf-8")
+        for app_id in ("dev\\.piss96\\.pee\\.Settings", "dev\\.piss96\\.pee\\.Launcher", "dev\\.piss96\\.pee\\.WallpaperSelector"):
+            self.assertIn(app_id, wr)
+        self.assertIn("layerrule = blur, waybar", wr)
+        self.assertIn("layerrule = blur, pee-dock", wr)
+
+        # 2. Verify matugen stubs & user-autostart tray applets + scratchpad/power binds
+        orig = (gen.HYPR_CONF_D, gen.KITTY_DIR, gen.WAYBAR_DIR)
+        try:
+            gen.HYPR_CONF_D = self.tmp_path / "hypr" / "conf.d"
+            gen.KITTY_DIR = self.tmp_path / "kitty"
+            gen.WAYBAR_DIR = self.tmp_path / "waybar"
+            s = get_default_settings()
+            s["tray"]["show_network_applet"] = True
+            s["tray"]["show_udiskie"] = True
+            gen.ensure_matugen_stubs(s)
+            self.assertTrue((gen.HYPR_CONF_D / "colors-matugen.conf").is_file())
+            self.assertTrue((gen.KITTY_DIR / "colors-matugen.conf").is_file())
+            ua = gen.generate_user_autostart(s).read_text(encoding="utf-8")
+            self.assertIn("nm-applet", ua)
+            self.assertIn("udiskie", ua)
+            kb_out = gen.generate_hypr_keybinds(s).read_text(encoding="utf-8")
+            self.assertIn("togglespecialworkspace, magic", kb_out)
+            self.assertIn("pee-power-menu", kb_out)
+        finally:
+            gen.HYPR_CONF_D, gen.KITTY_DIR, gen.WAYBAR_DIR = orig
+
+        # 3. Verify safe AST calculator logic (without importing GTK)
+        import ast as _ast
+        src = (REPO_ROOT / "lib" / "pee" / "ui" / "launcher_app.py").read_text(encoding="utf-8")
+        tree = _ast.parse(src)
+        ns: dict[str, object] = {"ast": _ast, "operator": __import__("operator"), "Any": object}
+        for node in tree.body:
+            if isinstance(node, _ast.AnnAssign) and getattr(node.target, "id", "") == "_SAFE_OPS":
+                exec(compile(_ast.Module(body=[node], type_ignores=[]), "<calc>", "exec"), ns)
+            elif isinstance(node, _ast.FunctionDef) and node.name == "safe_eval_math":
+                exec(compile(_ast.Module(body=[node], type_ignores=[]), "<calc>", "exec"), ns)
+        safe_eval_math = ns["safe_eval_math"]  # type: ignore[assignment]
+        self.assertEqual(safe_eval_math("= 24 * 365"), "8760")  # type: ignore[operator]
+        self.assertEqual(safe_eval_math("(10 + 5) / 2"), "7.5")  # type: ignore[operator]
+        self.assertIsNone(safe_eval_math("__import__('os').system('id')"))  # type: ignore[operator]
+        self.assertIsNone(safe_eval_math("firefox"))  # type: ignore[operator]
+
 
 if __name__ == "__main__":
     unittest.main()

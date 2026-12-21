@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Windows (.exe / .msi) runner, auto-dependency installer, and shortcut generator."""
+"""Windows (.exe / .msi) runner, auto-dependency installer, GTK4 Nautilus dialog & shortcut generator."""
 
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
 from pee.exe_manager import (
     EXE_PRESETS,
+    detect_pe_arch,
+    guess_preset_for_exe,
     launch_exe_entry,
     load_registry,
     setup_and_register_exe,
@@ -26,6 +30,155 @@ def notify(title: str, body: str) -> None:
         subprocess.Popen(["notify-send", "-a", "pee-dotfiles", "-i", "application-x-ms-dos-executable", title, body])
 
 
+def launch_gui_dialog(exe_file: str) -> int:
+    """Open a sleek native GTK4 preset & live-progress dialog when double-clicking .exe/.msi in Nautilus."""
+    exe = Path(exe_file).expanduser().resolve()
+    if not exe.is_file():
+        notify("Windows App Error", f"File not found: {exe}")
+        return 1
+
+    try:
+        import gi  # type: ignore
+
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        from gi.repository import Adw, GLib, Gtk  # type: ignore
+        from pee.ui.theme import apply_css
+    except Exception:
+        # Clean headless fallback if GTK4 unavailable
+        settings = load_settings()
+        win_cfg = settings.get("windows_apps", {})
+        notify("Windows App Setup", f"Preparing dependencies and running {exe.name}...")
+        entry = setup_and_register_exe(
+            exe,
+            preset_id=str(win_cfg.get("default_preset", "auto")),
+            dpi=int(win_cfg.get("default_dpi", 96)),
+            create_shortcut=bool(win_cfg.get("auto_create_shortcut", True)),
+        )
+        notify("Windows App Ready", f"{entry['name']} added to Launcher & Dock.")
+        return 0
+
+    settings = load_settings()
+    win_cfg = settings.get("windows_apps", {})
+    guessed = guess_preset_for_exe(exe)
+    pe_arch = detect_pe_arch(exe)
+
+    class ExeRunnerApp(Adw.Application):
+        def __init__(self) -> None:
+            super().__init__(application_id="dev.piss96.pee.ExeRunner")
+
+        def do_activate(self) -> None:
+            win = Adw.ApplicationWindow(application=self, title="Windows App Runner")
+            win.set_default_size(560, 460)
+            apply_css(win.get_display())
+
+            tb = Adw.ToolbarView()
+            hdr = Adw.HeaderBar()
+            hdr.set_title_widget(Gtk.Label(label="Run Windows App (.exe / .msi)"))
+            tb.add_top_bar(hdr)
+
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            box.set_margin_top(14)
+            box.set_margin_bottom(16)
+            box.set_margin_start(16)
+            box.set_margin_end(16)
+
+            # File summary card
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            card.add_css_class("pee-card")
+            t_lbl = Gtk.Label(label=exe.name, xalign=0)
+            t_lbl.add_css_class("title-3")
+            s_lbl = Gtk.Label(
+                label=f"{exe.parent}  •  Detected {pe_arch.upper()}  •  Suggested preset: {EXE_PRESETS[guessed]['name']}",
+                xalign=0,
+            )
+            s_lbl.add_css_class("dim-label")
+            s_lbl.set_ellipsize(3)
+            card.append(t_lbl)
+            card.append(s_lbl)
+            box.append(card)
+
+            # Options list
+            prefs = Gtk.ListBox()
+            prefs.set_selection_mode(Gtk.SelectionMode.NONE)
+            prefs.add_css_class("boxed-list")
+
+            preset_ids = list(EXE_PRESETS.keys())
+            preset_labels = [EXE_PRESETS[k]["name"] for k in preset_ids]
+            preset_row = Adw.ComboRow(title="Dependency Preset", model=Gtk.StringList.new(preset_labels))
+            preset_row.set_selected(preset_ids.index(guessed) if guessed in preset_ids else 0)
+            prefs.append(preset_row)
+
+            dpi_adj = Gtk.Adjustment(value=int(win_cfg.get("default_dpi", 96)), lower=72, upper=240, step_increment=12)
+            dpi_row = Adw.SpinRow(title="DPI Scaling (96 = 100%, 144 = 150%)", adjustment=dpi_adj)
+            prefs.append(dpi_row)
+
+            sc_row = Adw.SwitchRow(
+                title="Create App Shortcut (Launcher & Dock)",
+                active=bool(win_cfg.get("auto_create_shortcut", True)),
+            )
+            prefs.append(sc_row)
+            box.append(prefs)
+
+            # Live progress log
+            log_buf = Gtk.TextBuffer()
+            log_buf.set_text("Ready. Click 'Setup & Run' to configure prefix, install dependencies, and launch.\n")
+            log_view = Gtk.TextView(buffer=log_buf, editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+            log_scroll = Gtk.ScrolledWindow(min_content_height=130)
+            log_scroll.set_vexpand(True)
+            log_scroll.set_child(log_view)
+            log_scroll.add_css_class("pee-card")
+            box.append(log_scroll)
+
+            # Action buttons
+            btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            btn_row.set_halign(Gtk.Align.END)
+            close_btn = Gtk.Button(label="Close")
+            close_btn.connect("clicked", lambda *_: win.close())
+            run_btn = Gtk.Button(label="Setup & Run")
+            run_btn.add_css_class("suggested-action")
+            btn_row.append(close_btn)
+            btn_row.append(run_btn)
+            box.append(btn_row)
+
+            def append_log(msg: str) -> None:
+                GLib.idle_add(lambda: (log_buf.insert(log_buf.get_end_iter(), msg + "\n"), False)[1])
+
+            def on_start(_b: Gtk.Button) -> None:
+                run_btn.set_sensitive(False)
+                run_btn.set_label("Setting up...")
+                log_buf.set_text("")
+                chosen_preset = preset_ids[preset_row.get_selected()]
+                dpi_val = int(dpi_row.get_value())
+                make_sc = sc_row.get_active()
+
+                def worker() -> None:
+                    try:
+                        entry = setup_and_register_exe(
+                            exe,
+                            preset_id=chosen_preset,
+                            dpi=dpi_val,
+                            create_shortcut=make_sc,
+                            log_cb=append_log,
+                        )
+                        append_log(f"\n✓ Done! '{entry['name']}' is ready in your Launcher (Super+D).")
+                        notify("Windows App Ready", f"{entry['name']} added to your Launcher & ready for the Dock.")
+                        GLib.idle_add(lambda: (run_btn.set_label("Done"), False)[1])
+                    except Exception as exc:
+                        append_log(f"\n✗ Error: {exc}")
+                        notify("Windows App Error", str(exc))
+                        GLib.idle_add(lambda: (run_btn.set_label("Retry"), run_btn.set_sensitive(True), False)[2])
+
+                threading.Thread(target=worker, daemon=True).start()
+
+            run_btn.connect("clicked", on_start)
+            tb.set_content(box)
+            win.set_content(tb)
+            win.present()
+
+    return ExeRunnerApp().run(None)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="pee-dotfiles Windows (.exe / .msi) runner")
     sub = parser.add_subparsers(dest="cmd")
@@ -36,32 +189,29 @@ def main() -> int:
     p_run.add_argument("--name", default="")
     p_run.add_argument("--dpi", type=int, default=0)
     p_run.add_argument("--no-shortcut", action="store_true")
+    p_run.add_argument("--gui", action="store_true", help="Open graphical preset & progress dialog")
 
     p_launch = sub.add_parser("launch", help="Launch a registered Windows app by slug")
     p_launch.add_argument("--app", required=True)
 
     sub.add_parser("list", help="List managed Windows apps")
 
-    # Allow invoking directly as `pee-exe-runner /path/to/app.exe` (for .desktop MIME handler!)
+    # Direct invocation `pee-exe-runner /path/to/app.exe` (Nautilus double-click MIME handler!)
     if len(sys.argv) >= 2 and sys.argv[1] not in ("run", "launch", "list", "-h", "--help"):
         exe_file = sys.argv[1]
+        if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"):
+            return launch_gui_dialog(exe_file)
         settings = load_settings()
         win_cfg = settings.get("windows_apps", {})
-        notify("Windows App Setup", f"Preparing dependencies and running {Path(exe_file).name}...")
-        try:
-            entry = setup_and_register_exe(
-                exe_file,
-                preset_id=str(win_cfg.get("default_preset", "auto")),
-                dpi=int(win_cfg.get("default_dpi", 96)),
-                create_shortcut=bool(win_cfg.get("auto_create_shortcut", True)),
-                log_cb=lambda m: print(f"[pee-exe] {m}", flush=True),
-            )
-            notify("Windows App Ready", f"{entry['name']} added to your Launcher & ready for the Dock.")
-            return 0
-        except Exception as exc:
-            notify("Windows App Error", str(exc))
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
+        entry = setup_and_register_exe(
+            exe_file,
+            preset_id=str(win_cfg.get("default_preset", "auto")),
+            dpi=int(win_cfg.get("default_dpi", 96)),
+            create_shortcut=bool(win_cfg.get("auto_create_shortcut", True)),
+            log_cb=lambda m: print(f"[pee-exe] {m}", flush=True),
+        )
+        print(f"Ready: {entry['name']}")
+        return 0
 
     args = parser.parse_args()
     if args.cmd == "list":
@@ -80,6 +230,8 @@ def main() -> int:
         return 0
 
     if args.cmd == "run":
+        if args.gui:
+            return launch_gui_dialog(args.file)
         settings = load_settings()
         win_cfg = settings.get("windows_apps", {})
         dpi = args.dpi or int(win_cfg.get("default_dpi", 96))

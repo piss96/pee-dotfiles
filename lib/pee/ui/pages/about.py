@@ -74,7 +74,7 @@ def build_about_page(
     upd_btn.set_valign(Gtk.Align.CENTER)
     upd_btn.connect(
         "clicked",
-        lambda *_: (subprocess.Popen(["pee-updater", "check", "--force"]), notify_toast("Checking GitHub for updates...")),
+        lambda *_: (subprocess.Popen(["pee-updater", "gui"]), notify_toast("Opening pee-dotfiles Updater...")),
     )
     upd_row.add_suffix(upd_btn)
     maint_group.add(upd_row)
@@ -86,17 +86,22 @@ def build_about_page(
         doc_exp.add_row(Adw.ActionRow(title=f"[{sym}] {chk['name']}", subtitle=f"{chk['category']} — {chk['detail']}"))
     maint_group.add(doc_exp)
 
-    # Backup & Rollback
+    # Backup & Rollback (live-refreshable snapshot list!)
     bak_row = Adw.ActionRow(title="Config Snapshots & Rollback", subtitle="Auto-created before every install or GitHub update")
     bak_btn = Gtk.Button(label="Backup Now")
     bak_btn.set_valign(Gtk.Align.CENTER)
 
-    snaps_exp = Adw.ExpanderRow(title="Available Rollback Snapshots", subtitle="Click Restore to revert safely")
+    snaps_list = Gtk.ListBox()
+    snaps_list.set_selection_mode(Gtk.SelectionMode.NONE)
+    snaps_list.add_css_class("boxed-list")
 
     def rebuild_snaps() -> None:
+        while (child := snaps_list.get_first_child()) is not None:
+            snaps_list.remove(child)
         snaps = list_backups()
-        snaps_exp.set_subtitle(f"{len(snaps)} snapshot(s) available")
-        # Recreate snapshot action rows dynamically inside a nested listbox
+        if not snaps:
+            snaps_list.append(Adw.ActionRow(title="No snapshots yet", subtitle="Click 'Backup Now' to create a rollback point."))
+            return
         for s in snaps[:6]:
             sr = Adw.ActionRow(
                 title=s["name"],
@@ -109,17 +114,23 @@ def build_about_page(
             def do_restore(_b: Gtk.Button, path: str = s["path"], name: str = s["name"]) -> None:
                 restore_backup(path)
                 apply_all(load_settings(), reload_services=True)
+                rebuild_snaps()
                 notify_toast(f"Rolled back to {name}")
 
             rb.connect("clicked", do_restore)
             sr.add_suffix(rb)
-            snaps_exp.add_row(sr)
+            snaps_list.append(sr)
 
-    bak_btn.connect("clicked", lambda *_: (create_backup("manual"), notify_toast("Backup snapshot created")))
+    def on_backup_now(_b: Gtk.Button) -> None:
+        snap = create_backup("manual")
+        rebuild_snaps()
+        notify_toast(f"Backup created: {snap.name}")
+
+    bak_btn.connect("clicked", on_backup_now)
     bak_row.add_suffix(bak_btn)
     maint_group.add(bak_row)
     rebuild_snaps()
-    maint_group.add(snaps_exp)
+    maint_group.add(snaps_list)
     page.add(maint_group)
 
     # ── 3. Credits ────────────────────────────────────────────────────────────

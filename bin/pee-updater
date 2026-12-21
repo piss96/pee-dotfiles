@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GitHub update checker & interactive Update / Later notifier for pee-dotfiles."""
+"""GitHub update checker, changelog preview, desktop popup, and interactive GTK4 dialog for pee-dotfiles."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -50,9 +51,8 @@ def get_local_sha() -> str:
         return ""
 
 
-def fetch_remote_latest(branch: str = "main") -> dict[str, str] | None:
-    """Query GitHub API for latest commit on the configured branch."""
-    url = f"https://api.github.com/repos/{__repo__}/commits/{branch}"
+def _gh_get(path: str, timeout: float = 8.0) -> Any:
+    url = f"https://api.github.com/repos/{__repo__}/{path}"
     req = urllib.request.Request(
         url,
         headers={
@@ -60,16 +60,39 @@ def fetch_remote_latest(branch: str = "main") -> dict[str, str] | None:
             "Accept": "application/vnd.github+json",
         },
     )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_remote_latest(branch: str = "main", local_sha: str = "") -> dict[str, Any] | None:
+    """Query GitHub API for latest commit & incoming commit summaries."""
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = _gh_get(f"commits/{branch}")
         sha = str(data.get("sha", ""))
         msg = str(data.get("commit", {}).get("message", "")).splitlines()[0]
-        if sha:
-            return {"sha": sha, "short": sha[:7], "message": msg}
+        if not sha:
+            return None
+        incoming: list[str] = []
+        ahead_by = 0
+        if local_sha and local_sha != sha:
+            try:
+                cmp_data = _gh_get(f"compare/{local_sha}...{branch}")
+                ahead_by = int(cmp_data.get("ahead_by", 0))
+                for c in cmp_data.get("commits", [])[-6:]:
+                    c_sha = str(c.get("sha", ""))[:7]
+                    c_msg = str(c.get("commit", {}).get("message", "")).splitlines()[0]
+                    incoming.append(f"• {c_sha}  {c_msg}")
+            except Exception:
+                incoming = [f"• {sha[:7]}  {msg}"]
+        return {
+            "sha": sha,
+            "short": sha[:7],
+            "message": msg,
+            "ahead_by": ahead_by,
+            "commits": incoming,
+        }
     except (urllib.error.URLError, json.JSONDecodeError, TimeoutError, OSError):
-        pass
-    return None
+        return None
 
 
 def perform_update(branch: str = "main") -> tuple[bool, str]:
@@ -88,7 +111,6 @@ def perform_update(branch: str = "main") -> tuple[bool, str]:
         if res.returncode != 0:
             return False, f"Git pull failed: {res.stderr.strip() or res.stdout.strip()}"
 
-        # Ensure all bin/ scripts remain linked in ~/.local/bin
         local_bin = Path.home() / ".local" / "bin"
         local_bin.mkdir(parents=True, exist_ok=True)
         for script in (REPO_DIR / "bin").iterdir():
@@ -99,7 +121,6 @@ def perform_update(branch: str = "main") -> tuple[bool, str]:
                     link.unlink()
                 link.symlink_to(script)
 
-        # Regenerate configs from user's preserved settings.json
         settings = load_settings()
         apply_all(settings, reload_services=True)
 
@@ -127,10 +148,140 @@ def perform_update(branch: str = "main") -> tuple[bool, str]:
         return False, str(exc)
 
 
-def prompt_user_update(remote: dict[str, str], branch: str) -> str:
-    """Show desktop notification popup with 'Update' and 'Later' action buttons."""
+def launch_update_gui(branch: str = "main") -> int:
+    """Open a sleek native GTK4 Update / Later dialog with live commit changelog."""
+    try:
+        import gi  # type: ignore
+
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        from gi.repository import Adw, GLib, Gtk  # type: ignore
+        from pee.ui.theme import apply_css
+    except Exception:
+        return check_and_notify(force=True, quiet_if_uptodate=False)
+
+    class UpdaterApp(Adw.Application):
+        def __init__(self) -> None:
+            super().__init__(application_id="dev.piss96.pee.Updater")
+            self.remote: dict[str, Any] | None = None
+
+        def do_activate(self) -> None:
+            win = Adw.ApplicationWindow(application=self, title="pee-dotfiles Updates")
+            win.set_default_size(520, 360)
+            apply_css(win.get_display())
+
+            tb = Adw.ToolbarView()
+            hdr = Adw.HeaderBar()
+            hdr.set_title_widget(Gtk.Label(label="pee-dotfiles Updater"))
+            tb.add_top_bar(hdr)
+
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            box.set_margin_top(16)
+            box.set_margin_bottom(16)
+            box.set_margin_start(16)
+            box.set_margin_end(16)
+
+            title_lbl = Gtk.Label(label="Checking GitHub for updates...", xalign=0)
+            title_lbl.add_css_class("title-3")
+            sub_lbl = Gtk.Label(label=f"Repository: {__repo__} ({branch})", xalign=0)
+            sub_lbl.add_css_class("dim-label")
+            box.append(title_lbl)
+            box.append(sub_lbl)
+
+            buf = Gtk.TextBuffer()
+            tv = Gtk.TextView(buffer=buf, editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+            sc = Gtk.ScrolledWindow(min_content_height=150)
+            sc.set_vexpand(True)
+            sc.set_child(tv)
+            sc.add_css_class("pee-card")
+            box.append(sc)
+
+            btn_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            btn_bar.set_halign(Gtk.Align.END)
+            later_btn = Gtk.Button(label="Later")
+            update_btn = Gtk.Button(label="Update Now")
+            update_btn.add_css_class("suggested-action")
+            update_btn.set_sensitive(False)
+            btn_bar.append(later_btn)
+            btn_bar.append(update_btn)
+            box.append(btn_bar)
+
+            def on_later(_b: Gtk.Button) -> None:
+                if self.remote:
+                    st = load_state()
+                    st["snoozed_sha"] = self.remote["sha"]
+                    st["snoozed_at"] = time.time()
+                    save_state(st)
+                win.close()
+
+            def on_update(_b: Gtk.Button) -> None:
+                update_btn.set_sensitive(False)
+                later_btn.set_sensitive(False)
+                title_lbl.set_label("Backing up & updating pee-dotfiles...")
+
+                def worker() -> None:
+                    ok, msg = perform_update(branch)
+
+                    def done() -> bool:
+                        title_lbl.set_label("Updated successfully!" if ok else "Update failed")
+                        buf.insert(buf.get_end_iter(), f"\n{msg}\n")
+                        later_btn.set_label("Close")
+                        later_btn.set_sensitive(True)
+                        return False
+
+                    GLib.idle_add(done)
+
+                threading.Thread(target=worker, daemon=True).start()
+
+            later_btn.connect("clicked", on_later)
+            update_btn.connect("clicked", on_update)
+
+            def fetch_worker() -> None:
+                local_sha = get_local_sha()
+                rem = fetch_remote_latest(branch, local_sha=local_sha)
+
+                def apply_ui() -> bool:
+                    self.remote = rem
+                    if not rem:
+                        title_lbl.set_label("Unable to reach GitHub")
+                        buf.set_text("Check your internet connection and try again.")
+                        later_btn.set_label("Close")
+                        return False
+                    if local_sha and rem["sha"] == local_sha:
+                        title_lbl.set_label(f"You're up to date ({local_sha[:7]})")
+                        buf.set_text(f"Latest commit on {branch}:\n• {rem['short']}  {rem['message']}\n")
+                        later_btn.set_label("Close")
+                        return False
+                    play_event("update")
+                    count = rem.get("ahead_by", 0)
+                    count_txt = f" ({count} new commit{'s' if count != 1 else ''})" if count else ""
+                    title_lbl.set_label(f"Update Available: {rem['short']}{count_txt}")
+                    commits_txt = "\n".join(rem.get("commits") or [f"• {rem['short']}  {rem['message']}"])
+                    buf.set_text(
+                        f"Current: {local_sha[:7] or 'unknown'}  →  Latest: {rem['short']}\n\n"
+                        f"What's new:\n{commits_txt}\n\n"
+                        "Your ~/.config/pee-dotfiles/settings.json will stay 100% untouched.\n"
+                        "An automatic backup snapshot will be saved before updating."
+                    )
+                    update_btn.set_sensitive(True)
+                    return False
+
+                GLib.idle_add(apply_ui)
+
+            threading.Thread(target=fetch_worker, daemon=True).start()
+            tb.set_content(box)
+            win.set_content(tb)
+            win.present()
+
+    return UpdaterApp().run(None)
+
+
+def prompt_user_update(remote: dict[str, Any], branch: str) -> str:
+    """Show desktop notification popup with 'Update Now' and 'Later' action buttons."""
     play_event("update")
-    title = f"pee-dotfiles Update Available ({remote['short']})"
+    count = remote.get("ahead_by", 0)
+    suffix = f" • {count} new" if count else ""
+    title = f"pee-dotfiles Update Available ({remote['short']}{suffix})"
     body = f"{remote['message'] or 'New changes pushed to GitHub.'}\nYour personal settings will stay intact."
 
     if shutil.which("notify-send"):
@@ -175,7 +326,7 @@ def check_and_notify(force: bool = False, quiet_if_uptodate: bool = True) -> int
 
     branch = str(upd_cfg.get("branch", "main"))
     local_sha = get_local_sha()
-    remote = fetch_remote_latest(branch)
+    remote = fetch_remote_latest(branch, local_sha=local_sha)
     if not remote:
         if not quiet_if_uptodate:
             print("Could not reach GitHub to check for updates.")
@@ -187,7 +338,6 @@ def check_and_notify(force: bool = False, quiet_if_uptodate: bool = True) -> int
         return 0
 
     state = load_state()
-    # Respect 'Later' snooze for 6 hours unless force-checked
     if not force and state.get("snoozed_sha") == remote["sha"]:
         if time.time() - float(state.get("snoozed_at", 0)) < 6 * 3600:
             return 0
@@ -206,20 +356,24 @@ def check_and_notify(force: bool = False, quiet_if_uptodate: bool = True) -> int
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="pee-dotfiles GitHub auto-updater")
-    parser.add_argument("action", choices=["check", "status", "update"], default="check", nargs="?")
+    parser.add_argument("action", choices=["check", "status", "update", "gui"], default="check", nargs="?")
     parser.add_argument("--force", action="store_true", help="Ignore snooze and notify immediately")
     args = parser.parse_args()
 
     settings = load_settings()
     branch = str(settings.get("notifications", {}).get("updates", {}).get("branch", "main"))
 
+    if args.action == "gui":
+        return launch_update_gui(branch=branch)
+
     if args.action == "status":
         local_sha = get_local_sha()
-        remote = fetch_remote_latest(branch)
+        remote = fetch_remote_latest(branch, local_sha=local_sha)
         out = {
             "local": local_sha[:7] if local_sha else "unknown",
             "remote": remote["short"] if remote else "offline",
             "message": remote["message"] if remote else "",
+            "ahead_by": remote.get("ahead_by", 0) if remote else 0,
             "update_available": bool(remote and local_sha and remote["sha"] != local_sha),
         }
         print(json.dumps(out))

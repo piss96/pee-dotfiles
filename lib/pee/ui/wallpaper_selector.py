@@ -138,27 +138,22 @@ window.wp-selector-window {
 
 
 def _pixbuf_to_cairo_surface(path: str, target_w: int, target_h: int) -> cairo.ImageSurface | None:
-    """Load an image file scaled to cover (target_w, target_h) into a Cairo ARGB32 surface."""
+    """Fast low-RAM thumbnail decode directly at target resolution into a Cairo ARGB32 surface."""
     p = Path(path)
     if not p.is_file():
         return None
     try:
-        pb = GdkPixbuf.Pixbuf.new_from_file(str(p))
-        if pb is None:
-            return None
-        w, h = pb.get_width(), pb.get_height()
-        if w <= 0 or h <= 0:
-            return None
-        scale = max(target_w / w, target_h / h)
-        sw = max(1, int(round(w * scale)))
-        sh = max(1, int(round(h * scale)))
-        scaled = pb.scale_simple(sw, sh, GdkPixbuf.InterpType.BILINEAR)
+        # Decode directly at bounded thumbnail resolution in C (10x less RAM on 4K wallpapers!)
+        max_dim = max(target_w, target_h, 360)
+        scaled = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(p), max_dim, max_dim, True)
         if scaled is None:
+            return None
+        sw, sh = scaled.get_width(), scaled.get_height()
+        if sw <= 0 or sh <= 0:
             return None
         if not scaled.get_has_alpha():
             scaled = scaled.add_alpha(False, 0, 0, 0)
 
-        # Convert RGBA bytes to Cairo ARGB32 (little-endian BGRA)
         stride = cairo.ImageSurface.format_stride_for_width(cairo.FORMAT_ARGB32, sw)
         raw = scaled.get_pixels()
         rowstride = scaled.get_rowstride()
@@ -166,7 +161,6 @@ def _pixbuf_to_cairo_surface(path: str, target_w: int, target_h: int) -> cairo.I
         for y in range(sh):
             src_row = raw[y * rowstride : y * rowstride + sw * 4]
             dst_off = y * stride
-            # Swap R and B channels (RGBA -> BGRA for Cairo FORMAT_ARGB32 on x86_64)
             buf[dst_off : dst_off + sw * 4 : 4] = src_row[2::4]
             buf[dst_off + 1 : dst_off + sw * 4 : 4] = src_row[1::4]
             buf[dst_off + 2 : dst_off + sw * 4 : 4] = src_row[0::4]
@@ -477,6 +471,12 @@ class WallpaperSelectorApp(Gtk.Application):
         self.apply_target = "desktop"  # desktop | lockscreen | greeter
 
     def do_activate(self) -> None:
+        # Pressing Super + W while selector is open toggles it cleanly closed
+        existing = self.get_active_window()
+        if existing is not None:
+            existing.close()
+            return
+
         win = Gtk.ApplicationWindow(application=self, title="pee-wallpaper-selector")
         win.add_css_class("wp-selector-window")
 

@@ -77,12 +77,61 @@ def get_live_pids() -> list[int]:
     return pids
 
 
+def _extract_gif_still(gif_path: Path) -> Path | None:
+    """Extract first frame of an animated GIF once into cache so swww freezes at 0% CPU."""
+    cache_dir = WALLPAPER_STATE_FILE.parent
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    still = cache_dir / f"gif-still-{gif_path.stem}.png"
+    if still.is_file() and still.stat().st_mtime >= gif_path.stat().st_mtime:
+        return still
+    try:
+        from PIL import Image  # type: ignore
+
+        with Image.open(gif_path) as im:
+            im.seek(0)
+            im.convert("RGB").save(still, "PNG")
+        return still
+    except Exception:
+        pass
+    for tool in ("magick", "convert"):
+        if shutil.which(tool):
+            res = subprocess.run([tool, f"{gif_path}[0]", str(still)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if res.returncode == 0 and still.is_file():
+                return still
+    return None
+
+
 def set_frozen(paused: bool) -> None:
+    # 1. Freeze/resume Steam Wallpaper Engine cleanly via SIGSTOP / SIGCONT (0% GPU/CPU, zero flicker)
     sig = signal.SIGSTOP if paused else signal.SIGCONT
     for pid in get_live_pids():
         try:
             os.kill(pid, sig)
         except OSError:
+            pass
+
+    # 2. Freeze/resume animated GIF wallpaper on swww by swapping to cached static frame 0
+    if WALLPAPER_STATE_FILE.is_file() and shutil.which("swww"):
+        try:
+            st = json.loads(WALLPAPER_STATE_FILE.read_text(encoding="utf-8"))
+            if st.get("kind") == "gif" and st.get("source"):
+                gif_path = Path(st["source"])
+                if gif_path.is_file():
+                    if paused:
+                        still = _extract_gif_still(gif_path)
+                        if still:
+                            subprocess.run(
+                                ["swww", "img", str(still), "--transition-type", "none"],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                            )
+                    else:
+                        subprocess.run(
+                            ["swww", "img", str(gif_path), "--transition-type", "none"],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+        except Exception:
             pass
 
 

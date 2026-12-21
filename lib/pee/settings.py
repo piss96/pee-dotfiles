@@ -89,6 +89,17 @@ KEYBOARD_LAYOUT_PRESETS: list[dict[str, str]] = [
     {"id": "ar", "label": "Arabic", "xkb": "ara", "variant": "", "im": "keyboard-ara", "code": "AR", "pkg": ""},
 ]
 
+ACCENT_COLOR_PRESETS: list[tuple[str, str]] = [
+    ("Sky Blue", "#89b4fa"),
+    ("Lavender", "#b4befe"),
+    ("Mauve", "#cba6f7"),
+    ("Mint", "#a6e3a1"),
+    ("Teal", "#94e2d5"),
+    ("Peach", "#fab387"),
+    ("Rose", "#f38ba8"),
+    ("Monochrome", "#cdd6f4"),
+]
+
 # Editable keybinds exposed in Home settings -> generates ~/.config/hypr/conf.d/user-keybinds.conf
 KEYBIND_DEFINITIONS: list[dict[str, str]] = [
     {"id": "wallpaper_selector", "label": "Wallpaper Selector", "default": "SUPER, W", "dispatcher": "exec", "arg": "pee-wallpaper-selector"},
@@ -102,6 +113,9 @@ KEYBIND_DEFINITIONS: list[dict[str, str]] = [
     {"id": "fullscreen", "label": "Toggle Fullscreen", "default": "SUPER, F", "dispatcher": "fullscreen", "arg": "0"},
     {"id": "toggle_floating", "label": "Toggle Floating Window", "default": "SUPER, V", "dispatcher": "togglefloating", "arg": ""},
     {"id": "lock_screen", "label": "Lock Screen", "default": "SUPER, L", "dispatcher": "exec", "arg": "hyprlock"},
+    {"id": "power_menu", "label": "Power Menu (Lock/Suspend/Reboot)", "default": "SUPER, X", "dispatcher": "exec", "arg": "pee-power-menu"},
+    {"id": "scratchpad_toggle", "label": "Toggle Scratchpad Workspace", "default": "SUPER, S", "dispatcher": "togglespecialworkspace", "arg": "magic"},
+    {"id": "scratchpad_move", "label": "Send Window to Scratchpad", "default": "SUPER SHIFT, S", "dispatcher": "movetoworkspace", "arg": "special:magic"},
     {"id": "focus_left", "label": "Focus Window Left", "default": "SUPER, left", "dispatcher": "movefocus", "arg": "l"},
     {"id": "focus_right", "label": "Focus Window Right", "default": "SUPER, right", "dispatcher": "movefocus", "arg": "r"},
     {"id": "focus_up", "label": "Focus Window Up", "default": "SUPER, up", "dispatcher": "movefocus", "arg": "u"},

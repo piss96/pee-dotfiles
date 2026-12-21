@@ -54,6 +54,16 @@ def disable_filter() -> None:
     subprocess.run(["pkill", "-x", "hyprsunset"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def sync_sleep_dnd(settings: dict) -> None:
+    """Evaluate Notifications -> Sleep Mode quiet hours and toggle SwayNC DND automatically."""
+    notif = settings.get("notifications", {})
+    if notif.get("dnd_mode") != "sleep" or not shutil.which("swaync-client"):
+        return
+    in_sleep = is_within_schedule(str(notif.get("sleep_start", "23:00")), str(notif.get("sleep_end", "07:00")))
+    flag = "-dn" if in_sleep else "-df"
+    subprocess.run(["swaync-client", flag], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="pee-dotfiles Blue Light Filter")
     parser.add_argument("action", choices=["sync", "toggle", "on", "off", "status"], default="sync", nargs="?")
@@ -103,7 +113,8 @@ def main() -> int:
         print("on" if is_hyprsunset_running() else "off")
         return 0
 
-    # sync: honor manual enabled flag OR automatic schedule
+    # sync: honor manual enabled flag OR automatic schedule, plus Sleep Mode DND schedule
+    sync_sleep_dnd(settings)
     should_be_on = bool(nl.get("enabled", False))
     if nl.get("schedule_enabled", False):
         if is_within_schedule(str(nl.get("start_time", "20:00")), str(nl.get("end_time", "06:00"))):

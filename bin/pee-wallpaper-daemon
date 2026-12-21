@@ -87,8 +87,15 @@ def run_matugen_if_enabled(image_path: str, settings: dict) -> None:
         return
     if not image_path or not Path(image_path).exists() or not shutil.which("matugen"):
         return
+    # Run matugen then hot-reload Hyprland, Waybar, and Kitty so Material You updates immediately
+    cmd = (
+        f'matugen image "{image_path}" >/dev/null 2>&1 && '
+        '(hyprctl reload >/dev/null 2>&1 || true) && '
+        '(pkill -SIGUSR2 -x waybar >/dev/null 2>&1 || true) && '
+        '(pkill -SIGUSR1 -x kitty >/dev/null 2>&1 || true)'
+    )
     subprocess.Popen(
-        ["matugen", "image", str(image_path)],
+        ["bash", "-c", cmd],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,

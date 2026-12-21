@@ -1,12 +1,16 @@
-"""Unified 3-Tab Minimalist Launcher (`Super + D`): Applications, File History, and Clipboard."""
+"""Unified 3-Tab Minimalist Launcher (`Super + D`): Applications, File History, Clipboard + Safe Calc & Shell Runner."""
 
 from __future__ import annotations
 
+import ast
 import configparser
+import operator
 import os
 import shlex
 import shutil
 import subprocess
+import tempfile
+import threading
 import time
 import urllib.parse
 import uuid
@@ -19,20 +23,68 @@ import gi  # type: ignore
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gtk  # type: ignore
+from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk  # type: ignore
 
 from ..settings import load_settings, save_settings
 from .theme import apply_css
 
 
+_SAFE_OPS: dict[type[ast.AST], Any] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+    ast.USub: operator.neg,
+    ast.UAdd: operator.pos,
+}
+
+
+def safe_eval_math(expr: str) -> str | None:
+    """Safely evaluate basic arithmetic expressions (e.g. '= 24 * 365' or '1920/16') without eval()."""
+    raw = expr.strip()
+    if raw.startswith("="):
+        raw = raw[1:].strip()
+    if not raw or not any(ch in raw for ch in "+-*/%"):
+        return None
+    if not all(ch in "0123456789.+-*/%() " for ch in raw):
+        return None
+    try:
+        tree = ast.parse(raw, mode="eval")
+
+        def _eval(node: ast.AST) -> float:
+            if isinstance(node, ast.Expression):
+                return _eval(node.body)
+            if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+                return float(node.value)
+            if isinstance(node, ast.BinOp) and type(node.op) in _SAFE_OPS:
+                left = _eval(node.left)
+                right = _eval(node.right)
+                if isinstance(node.op, ast.Pow) and abs(right) > 100:
+                    raise ValueError("Exponent too large")
+                return float(_SAFE_OPS[type(node.op)](left, right))
+            if isinstance(node, ast.UnaryOp) and type(node.op) in _SAFE_OPS:
+                return float(_SAFE_OPS[type(node.op)](_eval(node.operand)))
+            raise ValueError("Unsupported syntax")
+
+        val = _eval(tree)
+        if val.is_integer():
+            return str(int(val))
+        return f"{val:.6f}".rstrip("0").rstrip(".")
+    except Exception:
+        return None
+
+
 @dataclass
 class LauncherEntry:
-    kind: str  # app | history | clipboard
+    kind: str  # app | history | clipboard | calc | shell
     title: str
     subtitle: str
     icon: str
-    payload: str  # exec cmd | file path | cliphist raw line
-    tag: str = ""  # Opened | Modified | New | App | Text/Image
+    payload: str  # exec cmd | file path | cliphist raw line | result
+    tag: str = ""  # Opened | Modified | New | App | Windows | Text | Image | Calc | Run
 
 
 def scan_applications() -> list[LauncherEntry]:
@@ -68,7 +120,6 @@ def scan_applications() -> list[LauncherEntry]:
             if not name or not exec_cmd or name.lower() in seen_names:
                 continue
             seen_names.add(name.lower())
-            # Strip XDG %f/%u field codes
             cleaned_exec = " ".join(tok for tok in shlex.split(exec_cmd) if not tok.startswith("%"))
             icon = sec.get("Icon", "application-x-executable").strip()
             comment = sec.get("Comment", "").strip() or sec.get("GenericName", "").strip()
@@ -95,7 +146,6 @@ def scan_file_history(settings: dict[str, Any]) -> list[LauncherEntry]:
 
     items_by_path: dict[str, tuple[float, LauncherEntry]] = {}
 
-    # 1. Recently opened files from XDG recently-used.xbel
     xbel = Path.home() / ".local/share/recently-used.xbel"
     if xbel.is_file():
         try:
@@ -126,7 +176,6 @@ def scan_file_history(settings: dict[str, Any]) -> list[LauncherEntry]:
         except Exception:
             pass
 
-    # 2. Recently modified / newly created files across tracked user folders (depth <= 2 for speed)
     now = time.time()
     for base in dirs:
         if not base.is_dir():
@@ -242,6 +291,32 @@ def pin_entry_to_dock(entry: LauncherEntry) -> None:
         subprocess.Popen(["pee-dock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+def _load_clip_thumbnail_async(raw_line: str, img_widget: Gtk.Image) -> None:
+    """Decode a cliphist binary image entry into a tiny 48x32 thumbnail asynchronously."""
+    if not shutil.which("cliphist"):
+        return
+
+    def worker() -> None:
+        try:
+            proc = subprocess.run(["cliphist", "decode"], input=raw_line.encode("utf-8"), capture_output=True, timeout=3)
+            if proc.returncode != 0 or not proc.stdout:
+                return
+            loader = GdkPixbuf.PixbufLoader()
+            loader.write(proc.stdout)
+            loader.close()
+            pb = loader.get_pixbuf()
+            if pb is None:
+                return
+            scaled = pb.scale_simple(44, 30, GdkPixbuf.InterpType.BILINEAR)
+            if scaled is not None:
+                tex = Gdk.Texture.new_for_pixbuf(scaled)
+                GLib.idle_add(lambda: (img_widget.set_from_paintable(tex), False)[1])
+        except Exception:
+            pass
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
 class LauncherApp(Adw.Application):
     def __init__(self, initial_tab: str | None = None) -> None:
         super().__init__(application_id="dev.piss96.pee.Launcher")
@@ -256,6 +331,12 @@ class LauncherApp(Adw.Application):
         }
 
     def do_activate(self) -> None:
+        # Pressing Super + D while Launcher is already open toggles it cleanly closed!
+        existing = self.get_active_window()
+        if existing is not None:
+            existing.close()
+            return
+
         ln = self.settings.get("launcher", {})
         win = Adw.ApplicationWindow(application=self, title="pee-launcher")
         win.set_default_size(int(ln.get("width", 640)), int(ln.get("height", 480)))
@@ -272,12 +353,10 @@ class LauncherApp(Adw.Application):
         root.set_margin_start(14)
         root.set_margin_end(14)
 
-        # ── Search Input ──────────────────────────────────────────────────────
-        search = Gtk.SearchEntry(placeholder_text="Search applications, file history, or clipboard...")
+        search = Gtk.SearchEntry(placeholder_text="Search apps, history, clipboard • math (24*365) • > cmd...")
         search.add_css_class("launcher-search")
         root.append(search)
 
-        # ── 3-Mode Tab Switcher (Applications | History | Clipboard) ──────────
         tabs_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         tabs_bar.set_homogeneous(True)
         tabs_bar.add_css_class("linked")
@@ -302,7 +381,6 @@ class LauncherApp(Adw.Application):
             tabs_bar.append(tb)
         root.append(tabs_bar)
 
-        # Sub-filter bar for File History (All / Opened / Modified / New)
         hist_filter_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         hist_btns: dict[str, Gtk.ToggleButton] = {}
         for tag in ("All", "Opened", "Modified", "New"):
@@ -312,7 +390,6 @@ class LauncherApp(Adw.Application):
             hist_filter_box.append(hb)
         root.append(hist_filter_box)
 
-        # ── Results List ──────────────────────────────────────────────────────
         listbox = Gtk.ListBox()
         listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
         listbox.add_css_class("boxed-list")
@@ -323,7 +400,7 @@ class LauncherApp(Adw.Application):
         root.append(scroll)
 
         footer = Gtk.Label(
-            label="Enter: Open/Copy  •  Tab: Switch Mode  •  Pin icon: Add to Dock  •  Esc: Close",
+            label="Enter: Open/Copy  •  Tab / Ctrl+1-3: Switch Mode  •  Pin: Dock  •  Esc: Close",
             xalign=0.5,
         )
         footer.add_css_class("dim-label")
@@ -334,7 +411,12 @@ class LauncherApp(Adw.Application):
         def activate_entry(entry: LauncherEntry) -> None:
             if not entry.payload:
                 return
-            if entry.kind == "app":
+            if entry.kind == "calc":
+                if shutil.which("wl-copy"):
+                    subprocess.run(["wl-copy"], input=entry.payload.encode("utf-8"), check=False)
+            elif entry.kind == "shell":
+                subprocess.Popen(["pee-terminal", "-e", "bash", "-lc", f"{entry.payload}; echo; read -n 1 -p 'Press any key...'"])
+            elif entry.kind == "app":
                 if shutil.which("hyprctl"):
                     subprocess.Popen(["hyprctl", "dispatch", "exec", entry.payload])
                 else:
@@ -348,19 +430,53 @@ class LauncherApp(Adw.Application):
                         subprocess.run(["wl-copy"], input=dec.stdout, check=False)
             win.close()
 
+        def delete_clip_entry(entry: LauncherEntry) -> None:
+            if shutil.which("cliphist") and entry.payload:
+                subprocess.run(["cliphist", "delete"], input=entry.payload.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.data["clipboard"] = [e for e in self.data["clipboard"] if e.payload != entry.payload]
+                render_list()
+
         def render_list() -> None:
             hist_filter_box.set_visible(self.active_tab == "history")
             while (child := listbox.get_first_child()) is not None:
                 listbox.remove(child)
             visible_entries.clear()
 
-            q = search.get_text().strip().lower()
-            items = self.data.get(self.active_tab, [])
+            raw_q = search.get_text().strip()
+            q = raw_q.lower()
 
+            # Built-in instant safe calculator & `>` shell command runner
+            if raw_q.startswith(">") and len(raw_q) > 1:
+                cmd_str = raw_q[1:].strip()
+                visible_entries.append(
+                    LauncherEntry(
+                        kind="shell",
+                        title=cmd_str,
+                        subtitle="Run command in Kitty terminal",
+                        icon="utilities-terminal-symbolic",
+                        payload=cmd_str,
+                        tag="Run",
+                    )
+                )
+            else:
+                calc_res = safe_eval_math(raw_q)
+                if calc_res is not None:
+                    visible_entries.append(
+                        LauncherEntry(
+                            kind="calc",
+                            title=f"= {calc_res}",
+                            subtitle=f"{raw_q.lstrip('=').strip()}  •  Press Enter to copy result",
+                            icon="accessories-calculator-symbolic",
+                            payload=calc_res,
+                            tag="Calc",
+                        )
+                    )
+
+            items = self.data.get(self.active_tab, [])
             for entry in items:
                 if self.active_tab == "history" and self.history_subfilter != "All" and entry.tag != self.history_subfilter:
                     continue
-                if q and q not in entry.title.lower() and q not in entry.subtitle.lower():
+                if q and not raw_q.startswith(">") and q not in entry.title.lower() and q not in entry.subtitle.lower():
                     continue
                 visible_entries.append(entry)
 
@@ -378,6 +494,8 @@ class LauncherApp(Adw.Application):
                 else:
                     img = Gtk.Image.new_from_icon_name(entry.icon or "application-x-executable")
                 img.set_pixel_size(28)
+                if entry.kind == "clipboard" and entry.tag == "Image" and entry.payload:
+                    _load_clip_thumbnail_async(entry.payload, img)
                 hb.append(img)
 
                 text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -397,7 +515,14 @@ class LauncherApp(Adw.Application):
                     badge.set_valign(Gtk.Align.CENTER)
                     hb.append(badge)
 
-                if entry.payload:
+                if entry.kind == "clipboard" and entry.payload:
+                    del_btn = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Delete Clipboard Entry")
+                    del_btn.add_css_class("flat")
+                    del_btn.set_valign(Gtk.Align.CENTER)
+                    del_btn.connect("clicked", lambda _b, e=entry: delete_clip_entry(e))
+                    hb.append(del_btn)
+
+                if entry.kind in ("app", "history", "clipboard") and entry.payload:
                     pin_btn = Gtk.Button(icon_name="view-pin-symbolic", tooltip_text="Pin to Dock")
                     pin_btn.add_css_class("flat")
                     pin_btn.set_valign(Gtk.Align.CENTER)
@@ -445,6 +570,17 @@ class LauncherApp(Adw.Application):
             if keyval == Gdk.KEY_Escape:
                 win.close()
                 return True
+            if state & Gdk.ModifierType.CONTROL_MASK:
+                ids = [t[0] for t in enabled_tabs]
+                if keyval == Gdk.KEY_1 and len(ids) >= 1:
+                    switch_tab(ids[0])
+                    return True
+                if keyval == Gdk.KEY_2 and len(ids) >= 2:
+                    switch_tab(ids[1])
+                    return True
+                if keyval == Gdk.KEY_3 and len(ids) >= 3:
+                    switch_tab(ids[2])
+                    return True
             if keyval == Gdk.KEY_Tab:
                 ids = [t[0] for t in enabled_tabs]
                 nxt = ids[(ids.index(self.active_tab) + 1) % len(ids)]

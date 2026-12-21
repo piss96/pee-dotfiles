@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Ultra-lightweight laptop battery, charger sound, and auto-power-saver watcher.
+
+Exits immediately with 0 MB RAM on desktop PCs that have no battery.
+"""
+
+from __future__ import annotations
+
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.settings import load_settings
+from pee.sound import play_event
+from pee.sysinfo import get_battery_info
+
+
+def _notify(title: str, body: str, urgency: str = "normal") -> None:
+    if shutil.which("notify-send"):
+        subprocess.Popen(
+            ["notify-send", "-a", "pee-dotfiles", "-u", urgency, "-i", "battery-low", title, body],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
+def _set_power_profile(profile: str) -> None:
+    if shutil.which("powerprofilesctl"):
+        subprocess.run(["powerprofilesctl", "set", profile], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def main() -> int:
+    bat = get_battery_info()
+    if bat is None:
+        # Desktop PC without battery -> exit immediately (0 MB idle RAM!)
+        return 0
+
+    last_charging = bat.get("status") != "Discharging"
+    warned_low = False
+    warned_crit = False
+
+    while True:
+        time.sleep(5)
+        bat = get_battery_info()
+        if bat is None:
+            return 0
+
+        settings = load_settings()
+        home = settings.get("home", {})
+        alerts = settings.get("notifications", {}).get("alerts", {})
+
+        status = str(bat.get("status", "Unknown"))
+        cap = int(bat.get("capacity", 100))
+        is_charging = status != "Discharging"
+
+        # Detect charger plug-in / unplug transitions
+        if is_charging != last_charging:
+            last_charging = is_charging
+            if is_charging:
+                warned_low = False
+                warned_crit = False
+                play_event("charger_plug")
+                if home.get("auto_power_saver_on_battery", True):
+                    _set_power_profile(str(home.get("power_profile", "balanced")))
+                if alerts.get("battery", True):
+                    _notify("Charger Connected", f"Battery at {cap}% ({status})")
+            else:
+                play_event("charger_unplug")
+                if home.get("auto_power_saver_on_battery", True):
+                    _set_power_profile("power-saver")
+                if alerts.get("battery", True):
+                    _notify("Running on Battery", f"Battery at {cap}% — Power Saver enabled")
+
+        # Low & critical battery alerts while discharging
+        if not is_charging and alerts.get("battery", True):
+            if cap <= 10 and not warned_crit:
+                warned_crit = True
+                play_event("error")
+                _notify("Critical Battery", f"Only {cap}% remaining — plug in your charger!", urgency="critical")
+            elif cap <= 20 and not warned_low:
+                warned_low = True
+                _notify("Low Battery", f"Battery is at {cap}%.")
+
+    return 0
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+    raise SystemExit(main())

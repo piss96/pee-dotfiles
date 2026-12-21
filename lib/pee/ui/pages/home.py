@@ -15,7 +15,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk  # type: ignore
 
 from ...paths import AVATAR_FILE, FACE_FILE
-from ...settings import KEYBIND_DEFINITIONS, KEYBOARD_LAYOUT_PRESETS, get_default_keybinds
+from ...settings import ACCENT_COLOR_PRESETS, KEYBIND_DEFINITIONS, KEYBOARD_LAYOUT_PRESETS, get_default_keybinds
 from ...sysinfo import fetch_anonymous_weather, get_current_timezone, list_timezones
 
 
@@ -337,11 +337,46 @@ def build_home_page(
 
     matugen_sw = Adw.SwitchRow(
         title="Auto-Theme from Wallpaper (Matugen)",
-        subtitle="Automatically adapts Hyprland borders and Waybar accents to your active wallpaper",
+        subtitle="Automatically adapts Hyprland borders, Waybar, and Kitty accents to your active wallpaper",
         active=bool(home.get("auto_theme_matugen", False)),
     )
     matugen_sw.connect("notify::active", lambda r, *_: (home.__setitem__("auto_theme_matugen", r.get_active()), mark_dirty()))
     sys_group.add(matugen_sw)
+
+    # Curated Accent Color Swatches (applies to 1px Hyprland border, Waybar, SwayNC & ReGreet)
+    accent_row = Adw.ActionRow(
+        title="Accent Color",
+        subtitle=f"Current: {home.get('accent_color', '#89b4fa')} (used when Matugen auto-theme is off)",
+    )
+    sw_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    sw_box.set_valign(Gtk.Align.CENTER)
+    accent_btns: dict[str, Gtk.Button] = {}
+    cur_acc = str(home.get("accent_color", "#89b4fa")).lower()
+
+    def pick_accent(hex_val: str, name: str) -> None:
+        home["accent_color"] = hex_val
+        accent_row.set_subtitle(f"Current: {name} ({hex_val})")
+        for hx, b in accent_btns.items():
+            if hx == hex_val.lower():
+                b.add_css_class("color-swatch-active")
+            else:
+                b.remove_css_class("color-swatch-active")
+        mark_dirty()
+
+    for cname, chex in ACCENT_COLOR_PRESETS:
+        btn = Gtk.Button(tooltip_text=f"{cname} ({chex})")
+        btn.add_css_class("color-swatch")
+        if chex.lower() == cur_acc:
+            btn.add_css_class("color-swatch-active")
+        prov = Gtk.CssProvider()
+        prov.load_from_data(f"button {{ background-color: {chex}; }}".encode("utf-8"))
+        btn.get_style_context().add_provider(prov, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        btn.connect("clicked", lambda _b, hx=chex, nm=cname: pick_accent(hx, nm))
+        accent_btns[chex.lower()] = btn
+        sw_box.append(btn)
+
+    accent_row.add_suffix(sw_box)
+    sys_group.add(accent_row)
 
     low_ram_sw = Adw.SwitchRow(
         title="Low-RAM Hyprland Mode",

@@ -42,8 +42,12 @@ def build_waybar_page(
         title="Live Waybar Preview",
         description="Updates live as you change position (Top/Bottom/Left/Right), style, transparency, or drag modules between the two boxes below.",
     )
-    stage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    stage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     stage.add_css_class("waybar-showcase-stage")
+
+    # Miniature desktop canvas showing exact Top / Bottom / Left / Right bar attachment
+    desktop_canvas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    desktop_canvas.set_size_request(-1, 108)
 
     bar_preview = Gtk.CenterBox()
     bar_preview.add_css_class("waybar-showcase-bar")
@@ -56,10 +60,11 @@ def build_waybar_page(
     bar_preview.set_start_widget(preview_left)
     bar_preview.set_center_widget(preview_center)
     bar_preview.set_end_widget(preview_right)
+    desktop_canvas.append(bar_preview)
 
     mode_caption = Gtk.Label(xalign=0.5)
     mode_caption.add_css_class("dim-label")
-    stage.append(bar_preview)
+    stage.append(desktop_canvas)
     stage.append(mode_caption)
     showcase_group.add(stage)
     page.add(showcase_group)
@@ -70,11 +75,38 @@ def build_waybar_page(
 
     def refresh_preview() -> None:
         pos = str(wb.get("position", "top"))
+        is_vert = pos in ("left", "right")
         mode = str(wb.get("mode", "float"))
         is_float = mode in ("float", "autohide-float")
         is_auto = mode in ("autohide-float", "autohide-fill")
         alpha = float(wb.get("transparency", 0.85))
         max_ws = int(wb.get("max_workspaces", 8))
+
+        # Orient miniature bar & anchor to matching edge of preview desktop canvas
+        bar_preview.set_orientation(Gtk.Orientation.VERTICAL if is_vert else Gtk.Orientation.HORIZONTAL)
+        for zbox in (preview_left, preview_center, preview_right):
+            zbox.set_orientation(Gtk.Orientation.VERTICAL if is_vert else Gtk.Orientation.HORIZONTAL)
+
+        if pos == "bottom":
+            bar_preview.set_halign(Gtk.Align.FILL)
+            bar_preview.set_valign(Gtk.Align.END)
+            bar_preview.set_vexpand(True)
+            bar_preview.set_hexpand(True)
+        elif pos == "left":
+            bar_preview.set_halign(Gtk.Align.START)
+            bar_preview.set_valign(Gtk.Align.FILL)
+            bar_preview.set_vexpand(True)
+            bar_preview.set_hexpand(True)
+        elif pos == "right":
+            bar_preview.set_halign(Gtk.Align.END)
+            bar_preview.set_valign(Gtk.Align.FILL)
+            bar_preview.set_vexpand(True)
+            bar_preview.set_hexpand(True)
+        else:
+            bar_preview.set_halign(Gtk.Align.FILL)
+            bar_preview.set_valign(Gtk.Align.START)
+            bar_preview.set_vexpand(True)
+            bar_preview.set_hexpand(True)
 
         bar_preview.remove_css_class("waybar-showcase-float")
         bar_preview.remove_css_class("waybar-showcase-fill")

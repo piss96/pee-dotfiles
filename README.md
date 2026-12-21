@@ -20,9 +20,9 @@ Everything is customizable from a native **GTK4 / Libadwaita Settings app** (`Su
   - **CachyOS-Style CPU & RAM Optimizations (`Performance`):** `zram-generator` (`zstd`), tuned `sysctl` (`99-pee-perf.conf`), `earlyoom`, `ananicy-cpp`, `gamemode`, `sched_ext` (`scx_lavd`/`scx_bpfland`), and Low-RAM Hyprland mode.
   - **About:** Full system specs (OS, distro, user, device model, CPU, GPU, storage, memory, and **battery life/health automatically shown only on laptops**), Doctor health check, Backup & 1-click Rollback, and Credits.
 - **Unified Slanted Carousel Wallpaper Selector (`Super + W`)** — Transparent fullscreen layer-shell slanted parallelogram carousel with an enlarged center focus card and a floating top pill bar (`All`, `Live ▶`, 8 main-color swatches, and `Search 🔍`), auto-combining **Steam Wallpaper Engine**, **GIFs**, and **Pictures**.
-- **Unified 3-Tab Launcher (`Super + D`)** — **Applications**, **File History** (opened / modified / new), and **Clipboard** (`cliphist`), with 1-click Pin-to-Dock.
-- **Out-of-the-Box Wayland, Greeter & Fonts Polish** — Installs a frosted-glass **Minimalist Greeter (`greetd` + `regreet`)** synced to your wallpaper & accent color, `xdg-desktop-portal-hyprland`, `xdg-desktop-portal-gtk`, `gnome-keyring`, `gvfs` + `ffmpegthumbnailer` + `sushi` (screen sharing, Nautilus thumbnails, Trash, MTP phone mounts), plus essential Nerd, Inter, Noto (CJK + Emoji + Vietnamese), DejaVu, and Liberation fonts.
-- **GitHub Auto-Update Notifications** — Background `systemd --user` timer checks `piss96/pee-dotfiles` for updates and displays an interactive desktop popup with **Update Now** (auto-backup + pull + re-apply) and **Later** (snooze).
+- **Unified 3-Tab Launcher (`Super + D`)** — **Applications**, **File History** (opened / modified / new), and **Clipboard** (`cliphist` with image thumbnails & delete), plus a built-in **safe quick calculator** (`= 24 * 365`), **`>` Kitty shell runner**, 1-click Pin-to-Dock, and single-instance toggle.
+- **Out-of-the-Box Wayland, Greeter & Fonts Polish** — Installs a frosted-glass **Minimalist Greeter (`greetd` + `regreet`)** synced to your wallpaper & accent color, native Hyprland frosted blur on Waybar/Dock/SwayNC, `xdg-desktop-portal-hyprland`, `xdg-desktop-portal-gtk`, `gnome-keyring`, `gvfs` + `ffmpegthumbnailer` + `sushi` (screen sharing, Nautilus thumbnails, Trash, MTP phone mounts), plus essential Nerd, Inter, Noto (CJK + Emoji + Vietnamese), DejaVu, and Liberation fonts.
+- **GitHub Auto-Update Notifications** — Background `systemd --user` timer checks `piss96/pee-dotfiles` for updates and displays an interactive desktop popup (or GTK4 changelog dialog from Settings) with **Update Now** (auto-backup + pull + re-apply) and **Later** (snooze).
 
 ---
 
@@ -33,14 +33,16 @@ All keybinds below can be customized directly in **Settings (`Super + H`) → Ho
 | Shortcut | Action |
 | :--- | :--- |
 | `Super + H` | Open **pee-dotfiles Settings** |
-| `Super + W` | Open **Unified Wallpaper Selector** (Steam WE / GIF / Pictures) |
-| `Super + D` | Open **3-Tab Launcher** (Applications / History / Clipboard) |
+| `Super + W` | Toggle **Slanted Carousel Wallpaper Selector** (Steam WE / GIF / Pictures) |
+| `Super + D` | Toggle **3-Tab Launcher** (Applications / History / Clipboard / Calc) |
 | `Super + 1` – `0` | Switch workspace (`1` to max workspaces set in Waybar, default 8, up to 10) |
 | `Super + Shift + 1` – `0` | Move active window to workspace |
+| `Super + S` / `Super + Shift + S` | Toggle **Scratchpad** / Send window to Scratchpad |
+| `Super + X` | Open **Power Menu** (Lock / Suspend / Logout / Reboot / Shutdown) |
 | `Alt + F4` | Kill active window |
 | `Ctrl + Alt + R` | Start / Stop screen recording |
 | `Super + Print` | Capture screenshot |
-| `Super + Return` | Open terminal (**Kitty**) |
+| `Super + Return` | Open terminal (**Kitty** — frosted transparent by default) |
 | `Super + E` | Open file manager (**Nautilus / GNOME Files**) |
 | `Super + F` | Toggle fullscreen |
 | `Super + V` | Toggle floating |

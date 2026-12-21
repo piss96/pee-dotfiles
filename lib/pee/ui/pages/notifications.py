@@ -115,7 +115,7 @@ def build_notifications_page(
     check_btn.set_valign(Gtk.Align.CENTER)
     check_btn.connect(
         "clicked",
-        lambda *_: (subprocess.Popen(["pee-updater", "check", "--force"]), notify_toast("Checking GitHub for updates...")),
+        lambda *_: (subprocess.Popen(["pee-updater", "gui"]), notify_toast("Opening pee-dotfiles Updater...")),
     )
     check_row.add_suffix(check_btn)
     alerts_group.add(check_row)
