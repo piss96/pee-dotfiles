@@ -160,12 +160,17 @@ if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
     # Install yay if no AUR helper exists
     if [ -z "$AUR_HELPER" ]; then
         if ask_yn "No AUR helper found. Install 'yay' for AUR, Wallpaper Engine, GPU Screen Recorder & IME engines?" "y"; then
-            sudo pacman -S --needed --noconfirm base-devel git
-            tmpdir="$(mktemp -d)"
-            git clone https://aur.archlinux.org/yay-bin.git "$tmpdir/yay-bin"
-            (cd "$tmpdir/yay-bin" && makepkg -si --noconfirm)
-            rm -rf "$tmpdir"
-            AUR_HELPER="yay"
+            if sudo pacman -S --needed --noconfirm base-devel git; then
+                tmpdir="$(mktemp -d)"
+                if git clone https://aur.archlinux.org/yay-bin.git "$tmpdir/yay-bin" && (cd "$tmpdir/yay-bin" && makepkg -si --noconfirm); then
+                    AUR_HELPER="yay"
+                else
+                    warn "Failed to build yay; skipping AUR packages."
+                fi
+                rm -rf "$tmpdir"
+            else
+                warn "Could not install base-devel/git; skipping AUR packages."
+            fi
         fi
     fi
 
@@ -186,8 +191,8 @@ if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
     if [ "$INSTALL_WINDOWS" -eq 1 ] && ask_yn "Install Windows (.exe) support stack (multilib, wine-staging, winetricks, dxvk, icoutils, umu-launcher)?" "y"; then
         if grep -q '^#\[multilib\]' /etc/pacman.conf; then
             info "Enabling [multilib] repository in /etc/pacman.conf..."
-            sudo sed -i '/^#\[multilib\]/,/^#Include = \/etc\/pacman.d\/mirrorlist/ s/^#//' /etc/pacman.conf
-            sudo pacman -Sy --noconfirm
+            sudo sed -i '/^#\[multilib\]/,/^#Include = \/etc\/pacman.d\/mirrorlist/ s/^#//' /etc/pacman.conf || true
+            sudo pacman -Sy --noconfirm || warn "pacman -Sy failed; continuing."
         fi
         sudo pacman -S --needed --noconfirm \
             wine-staging winetricks icoutils \
@@ -204,11 +209,11 @@ if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
         if [ -n "$AUR_HELPER" ]; then
             "$AUR_HELPER" -S --needed --noconfirm ananicy-cpp cachyos-ananicy-rules-git scx-scheds || warn "Some optional CachyOS AUR packages skipped."
         fi
-        sudo install -Dm644 "$REPO_DIR/system/99-pee-perf.conf" /etc/sysctl.d/99-pee-perf.conf
-        sudo install -Dm644 "$REPO_DIR/system/zram-generator.conf" /etc/systemd/zram-generator.conf
-        sudo install -Dm644 "$REPO_DIR/system/earlyoom.conf" /etc/default/earlyoom
+        sudo install -Dm644 "$REPO_DIR/system/99-pee-perf.conf" /etc/sysctl.d/99-pee-perf.conf || warn "Could not install sysctl perf config."
+        sudo install -Dm644 "$REPO_DIR/system/zram-generator.conf" /etc/systemd/zram-generator.conf || warn "Could not install zram-generator.conf."
+        sudo install -Dm644 "$REPO_DIR/system/earlyoom.conf" /etc/default/earlyoom || warn "Could not install earlyoom.conf."
         sudo sysctl --system >/dev/null 2>&1 || true
-        sudo systemctl daemon-reload
+        sudo systemctl daemon-reload || true
         sudo systemctl enable --now earlyoom ananicy-cpp 2>/dev/null || true
     fi
 
@@ -222,20 +227,23 @@ if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
     if [ "$INSTALL_GREETER" -eq 1 ]; then
         info "Installing minimalist Wayland login screen (greetd + greetd-regreet)..."
         sudo pacman -S --needed --noconfirm greetd greetd-regreet || warn "greetd/greetd-regreet skipped."
-        sudo mkdir -p /etc/greetd /usr/share/backgrounds/pee-dotfiles
-        sudo install -Dm644 "$REPO_DIR/config/greetd/config.toml" /etc/greetd/config.toml
-        sudo install -Dm644 "$REPO_DIR/config/greetd/hyprland-greeter.lua" /etc/greetd/hyprland-greeter.lua
-        sudo rm -f /etc/greetd/hyprland-greeter.conf
-        sudo install -Dm644 "$REPO_DIR/config/greetd/regreet.toml" /etc/greetd/regreet.toml
-        sudo install -Dm644 "$REPO_DIR/config/greetd/regreet.css" /etc/greetd/regreet.css
-        if [ -f "$REPO_DIR/assets/wallpapers/01_midnight_peak.jpg" ]; then
-            sudo install -Dm644 "$REPO_DIR/assets/wallpapers/01_midnight_peak.jpg" /usr/share/backgrounds/pee-dotfiles/greeter.jpg
+        if sudo mkdir -p /etc/greetd /usr/share/backgrounds/pee-dotfiles && \
+           sudo install -Dm644 "$REPO_DIR/config/greetd/config.toml" /etc/greetd/config.toml && \
+           sudo install -Dm644 "$REPO_DIR/config/greetd/hyprland-greeter.lua" /etc/greetd/hyprland-greeter.lua && \
+           sudo install -Dm644 "$REPO_DIR/config/greetd/regreet.toml" /etc/greetd/regreet.toml && \
+           sudo install -Dm644 "$REPO_DIR/config/greetd/regreet.css" /etc/greetd/regreet.css; then
+            sudo rm -f /etc/greetd/hyprland-greeter.conf || true
+            if [ -f "$REPO_DIR/assets/wallpapers/01_midnight_peak.jpg" ]; then
+                sudo install -Dm644 "$REPO_DIR/assets/wallpapers/01_midnight_peak.jpg" /usr/share/backgrounds/pee-dotfiles/greeter.jpg || true
+            fi
+            for dm in sddm gdm lightdm lxdm ly; do
+                sudo systemctl is-enabled "${dm}.service" >/dev/null 2>&1 && sudo systemctl disable "${dm}.service" || true
+            done
+            sudo systemctl enable greetd.service 2>/dev/null || warn "Could not enable greetd.service automatically."
+            ok "Minimalist greetd + ReGreet login theme configured!"
+        else
+            warn "Could not write /etc/greetd configs (run 'sudo ~/.local/bin/pee-greeter apply --enable' later)."
         fi
-        for dm in sddm gdm lightdm lxdm ly; do
-            sudo systemctl is-enabled "${dm}.service" >/dev/null 2>&1 && sudo systemctl disable "${dm}.service" || true
-        done
-        sudo systemctl enable greetd.service 2>/dev/null || warn "Could not enable greetd.service automatically."
-        ok "Minimalist greetd + ReGreet login theme configured!"
     fi
 fi
 
@@ -298,7 +306,7 @@ PY
 # ── 5. Symlink Base Configs (User overrides in settings.json stay untouched) ──
 info "Linking modular Hyprland 0.57+ Lua, Kitty, Cava, Matugen, and systemd user configs..."
 
-rm -f "$HOME/.config/hypr/hyprland.conf"
+rm -f "$HOME/.config/hypr/hyprland.conf" "$HOME/.config/hypr/hyprland.lua"
 ln -sfn "$REPO_DIR/config/hypr/hyprland.lua" "$HOME/.config/hypr/hyprland.lua"
 ln -sfn "$REPO_DIR/config/hypr/hypridle.conf" "$HOME/.config/hypr/hypridle.conf"
 for base_lua in env.lua autostart.lua look.lua input.lua keybinds.lua windowrules.lua; do
