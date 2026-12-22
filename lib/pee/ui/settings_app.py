@@ -29,21 +29,43 @@ from .pages.windows_apps import build_windows_apps_page
 from .theme import apply_css
 
 
-SIDEBAR_SECTIONS: list[tuple[str, str, str]] = [
-    ("home", "Home", "user-home-symbolic"),
-    ("wallpaper", "Wallpaper", "preferences-desktop-wallpaper-symbolic"),
-    ("screen", "Screen", "video-display-symbolic"),
-    ("dock", "Dock", "view-grid-symbolic"),
-    ("waybar", "Waybar", "view-continuous-symbolic"),
-    ("tray", "System Tray", "preferences-desktop-apps-symbolic"),
-    ("launcher", "Launcher", "system-search-symbolic"),
-    ("notifications", "Notifications", "preferences-system-notifications-symbolic"),
-    ("sounds", "Sound Effects", "audio-volume-high-symbolic"),
-    ("windows_apps", "Windows Apps (.exe)", "application-x-executable-symbolic"),
-    ("software", "Software", "system-software-install-symbolic"),
-    ("performance", "Performance", "speedometer-symbolic"),
-    ("about", "About", "help-about-symbolic"),
+SIDEBAR_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
+    (
+        "PERSONAL",
+        [
+            ("home", "Home", "user-home-symbolic"),
+            ("wallpaper", "Wallpaper", "preferences-desktop-wallpaper-symbolic"),
+            ("screen", "Screen", "video-display-symbolic"),
+        ],
+    ),
+    (
+        "WORKSPACE",
+        [
+            ("dock", "Dock", "view-grid-symbolic"),
+            ("waybar", "Waybar", "view-continuous-symbolic"),
+            ("tray", "System Tray", "preferences-desktop-apps-symbolic"),
+            ("launcher", "Launcher", "system-search-symbolic"),
+        ],
+    ),
+    (
+        "EXPERIENCE",
+        [
+            ("notifications", "Notifications", "preferences-system-notifications-symbolic"),
+            ("sounds", "Sound Effects", "audio-volume-high-symbolic"),
+        ],
+    ),
+    (
+        "APPS & SYSTEM",
+        [
+            ("windows_apps", "Windows Apps (.exe)", "application-x-executable-symbolic"),
+            ("software", "Software", "system-software-install-symbolic"),
+            ("performance", "Performance", "speedometer-symbolic"),
+            ("about", "About", "help-about-symbolic"),
+        ],
+    ),
 ]
+
+SIDEBAR_SECTIONS: list[tuple[str, str, str]] = [item for _grp, items in SIDEBAR_GROUPS for item in items]
 
 
 class PeeSettingsApp(Adw.Application):
@@ -116,10 +138,10 @@ class PeeSettingsApp(Adw.Application):
         apply_btn.connect("clicked", lambda *_: do_apply())
 
         split = Adw.NavigationSplitView()
-        split.set_min_sidebar_width(232)
-        split.set_max_sidebar_width(268)
+        split.set_min_sidebar_width(236)
+        split.set_max_sidebar_width(272)
 
-        # ── Sidebar ───────────────────────────────────────────────────────────
+        # ── Grouped Liquid Glass Sidebar ──────────────────────────────────────
         sidebar_toolbar = Adw.ToolbarView()
         sidebar_hdr = Adw.HeaderBar()
         sidebar_hdr.set_show_end_title_buttons(False)
@@ -140,23 +162,33 @@ class PeeSettingsApp(Adw.Application):
         sidebar_list.add_css_class("navigation-sidebar")
 
         row_map: dict[str, Gtk.ListBoxRow] = {}
-        for sec_id, label, icon_name in SIDEBAR_SECTIONS:
-            row = Gtk.ListBoxRow()
-            row._section_id = sec_id  # type: ignore[attr-defined]
-            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
-            box.set_margin_top(8)
-            box.set_margin_bottom(8)
-            box.set_margin_start(10)
-            box.set_margin_end(10)
-            ico = Gtk.Image.new_from_icon_name(icon_name)
-            ico.set_pixel_size(17)
-            box.append(ico)
-            lbl = Gtk.Label(label=label, xalign=0)
-            lbl.set_hexpand(True)
-            box.append(lbl)
-            row.set_child(box)
-            sidebar_list.append(row)
-            row_map[sec_id] = row
+        for grp_name, items in SIDEBAR_GROUPS:
+            hdr_row = Gtk.ListBoxRow()
+            hdr_row.set_selectable(False)
+            hdr_row.set_activatable(False)
+            hdr_row.add_css_class("pee-sidebar-header")
+            hdr_lbl = Gtk.Label(label=grp_name, xalign=0)
+            hdr_lbl.set_margin_start(8)
+            hdr_row.set_child(hdr_lbl)
+            sidebar_list.append(hdr_row)
+
+            for sec_id, label, icon_name in items:
+                row = Gtk.ListBoxRow()
+                row._section_id = sec_id  # type: ignore[attr-defined]
+                box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
+                box.set_margin_top(7)
+                box.set_margin_bottom(7)
+                box.set_margin_start(10)
+                box.set_margin_end(10)
+                ico = Gtk.Image.new_from_icon_name(icon_name)
+                ico.set_pixel_size(17)
+                box.append(ico)
+                lbl = Gtk.Label(label=label, xalign=0)
+                lbl.set_hexpand(True)
+                box.append(lbl)
+                row.set_child(box)
+                sidebar_list.append(row)
+                row_map[sec_id] = row
 
         sidebar_scroll = Gtk.ScrolledWindow()
         sidebar_scroll.set_child(sidebar_list)
@@ -175,7 +207,7 @@ class PeeSettingsApp(Adw.Application):
 
         stack = Gtk.Stack()
         stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        stack.set_transition_duration(140)
+        stack.set_transition_duration(200)
 
         builders = {
             "home": lambda: build_home_page(self.settings, mark_dirty, notify_toast, win, on_accent_change=preview_accent),

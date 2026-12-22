@@ -59,6 +59,7 @@ def build_home_page(
     avatar_img = Gtk.Picture()
     avatar_img.set_size_request(78, 78)
     avatar_img.set_content_fit(Gtk.ContentFit.COVER)
+    avatar_img.set_overflow(Gtk.Overflow.HIDDEN)
     avatar_img.add_css_class("pee-avatar")
 
     def refresh_avatar_preview() -> None:
@@ -79,7 +80,7 @@ def build_home_page(
     host_name = socket.gethostname()
     title_lbl = Gtk.Label(label=f"Welcome back, {user_name}", xalign=0)
     title_lbl.add_css_class("title-2")
-    sub_lbl = Gtk.Label(label=f"{host_name}  •  Hyprland Desktop  •  Avatar syncs to Hyprlock & ReGreet", xalign=0)
+    sub_lbl = Gtk.Label(label=f"{host_name}  •  Hyprland Desktop  •  Avatar syncs to Hyprlock & Liquid Glass Greeter", xalign=0)
     sub_lbl.add_css_class("dim-label")
     sub_lbl.set_ellipsize(3)
 
@@ -145,7 +146,38 @@ def build_home_page(
         dialog.open(window, None, done)
 
     pick_avatar_btn.connect("clicked", on_pick_avatar)
-    profile_group.add(hero_card)
+    hero_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    hero_wrap.append(hero_card)
+
+    # Animated 4-Tile Liquid Glass Quick Actions Strip
+    quick_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    quick_row.set_homogeneous(True)
+    for q_title, q_sub, q_icon, q_cmd in (
+        ("Wallpapers", "Super + W", "preferences-desktop-wallpaper-symbolic", ["pee-wallpaper-selector"]),
+        ("Launcher", "Super + D", "system-search-symbolic", ["pee-launcher"]),
+        ("Preview Greeter", "Liquid Glass", "system-lock-screen-symbolic", ["pee-greeter", "preview"]),
+        ("Check Updates", "GitHub Sync", "software-update-available-symbolic", ["pee-updater", "gui"]),
+    ):
+        qbtn = Gtk.Button()
+        qbtn.add_css_class("pee-quick-tile")
+        qb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        qico = Gtk.Image.new_from_icon_name(q_icon)
+        qico.set_pixel_size(22)
+        qtxt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        qt = Gtk.Label(label=q_title, xalign=0)
+        qt.add_css_class("heading")
+        qs = Gtk.Label(label=q_sub, xalign=0)
+        qs.add_css_class("dim-label")
+        qtxt.append(qt)
+        qtxt.append(qs)
+        qb.append(qico)
+        qb.append(qtxt)
+        qbtn.set_child(qb)
+        qbtn.connect("clicked", lambda _b, c=q_cmd: subprocess.Popen(c))
+        quick_row.append(qbtn)
+
+    hero_wrap.append(quick_row)
+    profile_group.add(hero_wrap)
     page.add(profile_group)
 
     # ── 2. Custom Fastfetch Logo (directly below Profile!) ────────────────────

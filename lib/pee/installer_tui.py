@@ -112,18 +112,20 @@ def _run_keyboard_screen(stdscr: Any, current: list[str]) -> list[str]:
     while True:
         stdscr.erase()
         max_y, max_x = stdscr.getmaxyx()
+        rule_w = min(74, max(20, max_x - 6))
 
-        _safe_addstr(stdscr, 1, 3, "pee-dotfiles  •  Keyboard Layout & IME Selector", curses.A_BOLD | curses.color_pair(1))
-        _safe_addstr(stdscr, 2, 3, "─" * min(74, max_x - 6), curses.A_DIM)
+        _safe_addstr(stdscr, 1, 3, "╭" + "─" * (rule_w - 2) + "╮", curses.color_pair(1))
+        _safe_addstr(stdscr, 2, 3, "│  pee-dotfiles  •  Keyboard Layout & IME Selector".ljust(rule_w - 1) + "│", curses.A_BOLD | curses.color_pair(1))
+        _safe_addstr(stdscr, 3, 3, "╰" + "─" * (rule_w - 2) + "╯", curses.color_pair(1))
         _safe_addstr(
             stdscr,
-            3,
+            4,
             3,
             "Move: ↑/↓ (or j/k)   •   Select/Unselect: Enter   •   Save: S then Y   •   Back: Esc",
             curses.A_DIM,
         )
 
-        list_start_y = 5
+        list_start_y = 6
         footer_h = 5
         visible_rows = max(4, max_y - list_start_y - footer_h)
         if cursor < scroll_top:
@@ -143,14 +145,14 @@ def _run_keyboard_screen(stdscr: Any, current: list[str]) -> list[str]:
             ime_note = f"  ({preset['pkg']})" if preset.get("pkg") else ""
             default_note = "  [default]" if pid == "us" else ""
             line = f" {'▸' if is_cur else ' '} {mark}  {preset['label']}{default_note}{ime_note}"
-            attr = curses.color_pair(2) | curses.A_BOLD if is_cur else (curses.color_pair(3) if is_sel else 0)
+            attr = curses.color_pair(2) | curses.A_BOLD if is_cur else (curses.color_pair(1) | curses.A_BOLD if is_sel else 0)
             _safe_addstr(stdscr, list_start_y + row_idx, 3, line, attr)
 
         bar_y = max_y - 4
-        _safe_addstr(stdscr, bar_y, 3, "─" * min(74, max_x - 6), curses.A_DIM)
+        _safe_addstr(stdscr, bar_y, 3, "─" * rule_w, curses.color_pair(1) | curses.A_DIM)
         label_map = {p["id"]: p["label"] for p in KEYBOARD_LAYOUT_PRESETS}
         selected_labels = ", ".join(label_map.get(k, k) for k in draft)
-        _safe_addstr(stdscr, bar_y + 1, 3, f"Selected ({len(draft)}): {selected_labels}", curses.color_pair(3))
+        _safe_addstr(stdscr, bar_y + 1, 3, f"Selected ({len(draft)}): {selected_labels}", curses.color_pair(1) | curses.A_BOLD)
 
         if confirming_save:
             _safe_addstr(
@@ -158,7 +160,7 @@ def _run_keyboard_screen(stdscr: Any, current: list[str]) -> list[str]:
                 bar_y + 2,
                 3,
                 "Confirm saving these keyboard layouts? Press [Y] to confirm, [N] to keep editing.",
-                curses.A_BOLD | curses.color_pair(4),
+                curses.A_BOLD | curses.color_pair(1),
             )
         elif status_msg:
             _safe_addstr(stdscr, bar_y + 2, 3, status_msg, curses.color_pair(4))
@@ -210,22 +212,24 @@ def _run_extras_screen(stdscr: Any, choices: InstallChoices) -> None:
     while True:
         stdscr.erase()
         max_y, max_x = stdscr.getmaxyx()
+        rule_w = min(76, max(20, max_x - 6))
 
-        _safe_addstr(stdscr, 1, 3, "pee-dotfiles  •  Optional Extras (Can Also Be Installed Later)", curses.A_BOLD | curses.color_pair(1))
-        _safe_addstr(stdscr, 2, 3, "─" * min(76, max_x - 6), curses.A_DIM)
-        _safe_addstr(stdscr, 3, 3, "Leave all OFF for a lightning-fast ~45s core install. Enter/Space: Toggle • Esc/S: Back", curses.A_DIM)
+        _safe_addstr(stdscr, 1, 3, "╭" + "─" * (rule_w - 2) + "╮", curses.color_pair(1))
+        _safe_addstr(stdscr, 2, 3, "│  pee-dotfiles  •  Optional Extras (Also Installable Later)".ljust(rule_w - 1) + "│", curses.A_BOLD | curses.color_pair(1))
+        _safe_addstr(stdscr, 3, 3, "╰" + "─" * (rule_w - 2) + "╯", curses.color_pair(1))
+        _safe_addstr(stdscr, 4, 3, "Leave all OFF for a lightning-fast ~45s core install. Enter/Space: Toggle • Esc/S: Back", curses.A_DIM)
 
         for idx, (attr_name, title, desc) in enumerate(items):
-            y = 5 + idx * 3
+            y = 6 + idx * 3
             val = bool(getattr(choices, attr_name))
             is_cur = idx == cursor
             mark = "[x]" if val else "[ ]"
             line = f" {'▸' if is_cur else ' '} {mark}  {title}"
-            attr = curses.color_pair(2) | curses.A_BOLD if is_cur else (curses.color_pair(3) if val else 0)
+            attr = curses.color_pair(2) | curses.A_BOLD if is_cur else (curses.color_pair(1) | curses.A_BOLD if val else 0)
             _safe_addstr(stdscr, y, 3, line, attr)
             _safe_addstr(stdscr, y + 1, 10, desc, curses.A_DIM)
 
-        _safe_addstr(stdscr, 18, 3, "Press [Enter]/[Space] to toggle • [S] or [Esc] to return to main menu.", curses.color_pair(4))
+        _safe_addstr(stdscr, 19, 3, "Press [Enter]/[Space] to toggle • [S] or [Esc] to return to main menu.", curses.color_pair(1))
         stdscr.refresh()
         ch = stdscr.getch()
 
@@ -248,8 +252,9 @@ def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
     curses.curs_set(0)
     curses.start_color()
     curses.use_default_colors()
-    curses.init_pair(1, curses.COLOR_CYAN, -1)
-    curses.init_pair(2, curses.COLOR_BLACK, curses.COLOR_CYAN)
+    # Sleek Yellow installer theme
+    curses.init_pair(1, curses.COLOR_YELLOW, -1)
+    curses.init_pair(2, curses.COLOR_BLACK, curses.COLOR_YELLOW)
     curses.init_pair(3, curses.COLOR_GREEN, -1)
     curses.init_pair(4, curses.COLOR_YELLOW, -1)
     curses.init_pair(5, curses.COLOR_RED, -1)
@@ -259,11 +264,13 @@ def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
     while True:
         stdscr.erase()
         max_y, max_x = stdscr.getmaxyx()
+        rule_w = min(76, max(20, max_x - 6))
 
-        _safe_addstr(stdscr, 1, 3, "pee-dotfiles Installer  •  Arch Linux + Hyprland (Liquid Glass)", curses.A_BOLD | curses.color_pair(1))
-        _safe_addstr(stdscr, 2, 3, "Ultra-fast single-pass official Arch binary setup (~45s core install)", curses.A_DIM)
-        _safe_addstr(stdscr, 3, 3, "─" * min(76, max_x - 6), curses.A_DIM)
-        _safe_addstr(stdscr, 4, 3, "Use ↑/↓ (or 1-7) and press Enter. Zero surprise prompts after Confirm!", curses.A_DIM)
+        _safe_addstr(stdscr, 1, 3, "╭" + "─" * (rule_w - 2) + "╮", curses.color_pair(1))
+        _safe_addstr(stdscr, 2, 3, "│  ✦ pee-dotfiles Installer  •  Arch Linux + Hyprland (Liquid Glass)".ljust(rule_w - 1) + "│", curses.A_BOLD | curses.color_pair(1))
+        _safe_addstr(stdscr, 3, 3, "│  Ultra-fast single-pass official Arch binary setup (~45s core)".ljust(rule_w - 1) + "│", curses.color_pair(1) | curses.A_DIM)
+        _safe_addstr(stdscr, 4, 3, "╰" + "─" * (rule_w - 2) + "╯", curses.color_pair(1))
+        _safe_addstr(stdscr, 5, 3, "Use ↑/↓ (or 1-7) and press Enter. Zero surprise prompts after Confirm!", curses.A_DIM)
 
         rows = [
             ("1. Install core packages?", "Y" if choices.install_packages else "N", choices.install_packages),
@@ -276,7 +283,7 @@ def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
         ]
 
         for idx, (label, val, positive) in enumerate(rows):
-            y = 6 + idx * 2
+            y = 7 + idx * 2
             is_cur = idx == cursor
             prefix = "▸ " if is_cur else "  "
             text = f"{prefix}{label:<27} [ {val} ]" if idx < 5 else f"{prefix}{label:<27}   {val}"
@@ -285,15 +292,15 @@ def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
             elif idx == 5:
                 attr = curses.color_pair(5)
             elif idx == 6:
-                attr = curses.color_pair(3) | curses.A_BOLD
+                attr = curses.color_pair(1) | curses.A_BOLD
             else:
-                attr = curses.color_pair(3) if positive else curses.color_pair(4)
+                attr = curses.color_pair(1) if positive else curses.A_DIM
             _safe_addstr(stdscr, y, 3, text, attr)
 
-        _safe_addstr(stdscr, 21, 3, "─" * min(76, max_x - 6), curses.A_DIM)
+        _safe_addstr(stdscr, 22, 3, "─" * rule_w, curses.color_pair(1) | curses.A_DIM)
         _safe_addstr(
             stdscr,
-            22,
+            23,
             3,
             "Core includes: Hyprland, Waybar, awww, SwayNC, Liquid Glass Greeter, Kitty, Nautilus, ZRAM & Fonts",
             curses.A_DIM,

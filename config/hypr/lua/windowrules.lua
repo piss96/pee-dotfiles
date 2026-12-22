@@ -128,7 +128,14 @@ hl.layer_rule({
 -- ── Common Utility Popups & File Dialogs ──────────────────────────────────────
 hl.window_rule({
     name = "pee-utility-popups",
-    match = { class = "^(pwvucontrol|pavucontrol|blueman-manager|nm-connection-editor|file-roller|xdg-desktop-portal-gtk)$" },
+    match = { class = "^(pwvucontrol|pavucontrol|blueman-manager|nm-connection-editor|file-roller|xdg-desktop-portal-gtk|org\\.gnome\\.Calculator|imv|org\\.gnome\\.Loupe|loupe)$" },
+    float = true,
+    center = true,
+})
+
+hl.window_rule({
+    name = "steam-popups",
+    match = { class = "^(steam)$", title = "^(Friends List|Steam Settings|Sign in to Steam|Special Offers)$" },
     float = true,
     center = true,
 })

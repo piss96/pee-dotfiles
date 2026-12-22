@@ -146,7 +146,20 @@ def run_doctor() -> list[dict[str, Any]]:
     )
     check_bin("swaync", "SwayNC Notifications", True, "Install `swaync`")
     check_bin("hyprlock", "Hyprlock", True, "Install `hyprlock`")
-    check_bin("regreet", "Minimalist Greeter (greetd + ReGreet)", False, "Install `greetd greetd-regreet`")
+    greeter_bin = Path("/usr/local/bin/pee-liquid-greeter")
+    greetd_bin = shutil.which("greetd")
+    checks.append(
+        {
+            "category": "Optional",
+            "name": "Liquid Glass Greeter (greetd + pee-liquid-greeter)",
+            "status": "ok" if (greetd_bin and greeter_bin.exists()) else "warn",
+            "detail": (
+                f"{greetd_bin} + {greeter_bin}"
+                if (greetd_bin and greeter_bin.exists())
+                else "Install `greetd` and run `pee-greeter apply --enable`"
+            ),
+        }
+    )
     check_bin("hyprsunset", "Hyprsunset (Blue Light Filter)", False, "Install `hyprsunset`")
     check_bin("grim", "Grim (Screenshots)", True, "Install `grim`")
     check_bin("slurp", "Slurp (Region Selection)", True, "Install `slurp`")

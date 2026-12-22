@@ -24,7 +24,7 @@ def main() -> int:
         import gi  # type: ignore
 
         gi.require_version("Gtk", "4.0")
-        from gi.repository import Gdk, Gtk  # type: ignore
+        from gi.repository import Gdk, GLib, Gtk  # type: ignore
     except Exception:
         print("GTK4 not available.", file=sys.stderr)
         return 1
@@ -136,13 +136,21 @@ def main() -> int:
             key_ctrl.connect("key-pressed", on_key)
             win.add_controller(key_ctrl)
 
+            dock_revealer = Gtk.Revealer()
+            dock_revealer.set_transition_duration(200)
+            dock_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_UP)
+            dock_revealer.set_halign(Gtk.Align.CENTER)
+            dock_revealer.set_valign(Gtk.Align.CENTER)
+            dock_revealer.set_child(dock)
+            dock_revealer.set_reveal_child(False)
+
             if use_ls:
                 backdrop = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
                 backdrop.add_css_class("power-backdrop")
                 backdrop.set_hexpand(True)
                 backdrop.set_vexpand(True)
-                dock.set_vexpand(True)
-                backdrop.append(dock)
+                dock_revealer.set_vexpand(True)
+                backdrop.append(dock_revealer)
 
                 bg_click = Gtk.GestureClick(button=1)
 
@@ -155,8 +163,9 @@ def main() -> int:
                 backdrop.add_controller(bg_click)
                 win.set_child(backdrop)
             else:
-                win.set_child(dock)
+                win.set_child(dock_revealer)
 
+            GLib.idle_add(lambda: (dock_revealer.set_reveal_child(True), False)[1])
             win.present()
 
     return PowerApp().run(None)

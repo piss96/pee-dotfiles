@@ -80,18 +80,25 @@ class TestPeeDotfilesCore(unittest.TestCase):
             self.assertIn("background_opacity 0.82", kitty_def)
             self.assertIn("background_blur 1", kitty_def)
 
-            # Verify custom blur & opacity settings render cleanly in Hyprland look + Kitty overrides
+            # Verify custom blur, opacity, VFR, animations & accent sync in Hyprland look + Kitty overrides
             settings["home"]["blur_size"] = 9
             settings["home"]["blur_passes"] = 3
             settings["home"]["window_active_opacity"] = 0.92
             settings["home"]["window_inactive_opacity"] = 0.84
             settings["home"]["kitty_opacity"] = 0.74
+            settings["home"]["accent_color"] = "#cba6f7"
             look_custom = gen.generate_hypr_look(settings).read_text(encoding="utf-8")
             self.assertIn("size = 9", look_custom)
             self.assertIn("passes = 3", look_custom)
             self.assertIn("active_opacity = 0.92", look_custom)
             self.assertIn("inactive_opacity = 0.84", look_custom)
-            self.assertIn("background_opacity 0.74", gen.generate_kitty_overrides(settings).read_text(encoding="utf-8"))
+            self.assertIn("vfr = true", look_custom)
+            self.assertIn("middle_click_paste = false", look_custom)
+            self.assertIn('style = "slidefade 16%"', look_custom)
+            kitty_custom = gen.generate_kitty_overrides(settings).read_text(encoding="utf-8")
+            self.assertIn("background_opacity 0.74", kitty_custom)
+            self.assertIn("cursor #cba6f7", kitty_custom)
+            self.assertIn("active_tab_background #cba6f7", kitty_custom)
 
             # Verify exact requested default layout & 8 workspaces
             self.assertEqual(settings["waybar"]["max_workspaces"], 8)
@@ -177,7 +184,7 @@ class TestPeeDotfilesCore(unittest.TestCase):
                 if pos_id == "center":
                     self.assertIn("margin-top: 340px", s_css.read_text(encoding="utf-8"))
 
-            # Hyprlock & Fastfetch
+            # Hyprlock & Fastfetch (with Nerd Font icons, circle color swatches & truecolor accent)
             hl = gen.generate_hyprlock(settings)
             self.assertIn("input-field", hl.read_text(encoding="utf-8"))
 
@@ -187,6 +194,8 @@ class TestPeeDotfilesCore(unittest.TestCase):
             settings["home"]["fastfetch_logo_path"] = str(custom_logo)
             ff = json.loads(gen.generate_fastfetch(settings).read_text(encoding="utf-8"))
             self.assertEqual(ff["logo"]["source"], str(custom_logo))
+            self.assertEqual(ff["display"]["color"]["keys"], "38;2;203;166;247")
+            self.assertIn({"type": "colors", "symbol": "circle"}, ff["modules"])
         finally:
             (
                 gen.HYPR_DIR,
@@ -569,14 +578,22 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         import threading as _threading
         from pee.installer_tui import InstallChoices
 
-        # 1. Verify TUI defaults heavy optional extras OFF for fast install
+        # 1. Verify TUI defaults heavy optional extras OFF for fast install & uses yellow theme
         fast = InstallChoices()
         self.assertFalse(fast.install_windows)
         self.assertFalse(fast.install_wallpaper_engine)
         self.assertEqual(fast.extras_summary(), "None (Fast ~45s)")
+        tui_src = (REPO_ROOT / "lib" / "pee" / "installer_tui.py").read_text(encoding="utf-8")
+        self.assertIn("curses.COLOR_YELLOW", tui_src)
+        self.assertNotIn("curses.COLOR_CYAN", tui_src)
 
-        # 2. Load pee-liquid-greeter module and test CSS + real UNIX socket greetd-ipc(7) flow
-        loader = importlib.machinery.SourceFileLoader("pee_liquid_greeter_mod", str(REPO_ROOT / "bin" / "pee-liquid-greeter"))
+        # 2. Load pee-liquid-greeter module and test CSS + key-to-unlock slide-up + UNIX socket greetd-ipc(7) flow
+        greeter_path = REPO_ROOT / "bin" / "pee-liquid-greeter"
+        greeter_src = greeter_path.read_text(encoding="utf-8")
+        for sym in ("reveal_login", "animate_center_lift", "shake_password_pill", "Gtk.PropagationPhase.CAPTURE"):
+            self.assertIn(sym, greeter_src)
+
+        loader = importlib.machinery.SourceFileLoader("pee_liquid_greeter_mod", str(greeter_path))
         spec = importlib.util.spec_from_loader(loader.name, loader)
         assert spec is not None
         lg = importlib.util.module_from_spec(spec)
@@ -585,6 +602,8 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         gcss = lg.build_greeter_css("#cba6f7", 0.30)
         self.assertIn("#cba6f7", gcss)
         self.assertIn(".lg-password-pill", gcss)
+        self.assertIn(".lg-selector-pill", gcss)
+        self.assertIn(".lg-idle-hint", gcss)
         self.assertIn(".lg-corner-pill", gcss)
         self.assertIn("opacity: 0.66;", gcss)
 

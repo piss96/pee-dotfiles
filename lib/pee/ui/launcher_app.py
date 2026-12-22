@@ -478,13 +478,21 @@ def launch_launcher(initial_tab: str | None = None) -> int:
 
             card.append(inner)
 
+            card_revealer = Gtk.Revealer()
+            card_revealer.set_transition_duration(190)
+            card_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+            card_revealer.set_halign(Gtk.Align.CENTER)
+            card_revealer.set_valign(Gtk.Align.CENTER)
+            card_revealer.set_child(card)
+            card_revealer.set_reveal_child(False)
+
             if use_ls:
                 backdrop = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
                 backdrop.add_css_class("launcher-backdrop")
                 backdrop.set_hexpand(True)
                 backdrop.set_vexpand(True)
-                backdrop.append(card)
-                card.set_vexpand(True)
+                card_revealer.set_vexpand(True)
+                backdrop.append(card_revealer)
 
                 # Click outside the card to dismiss cleanly
                 bg_click = Gtk.GestureClick(button=1)
@@ -498,7 +506,9 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                 backdrop.add_controller(bg_click)
                 win.set_child(backdrop)
             else:
-                win.set_child(card)
+                win.set_child(card_revealer)
+
+            GLib.idle_add(lambda: (card_revealer.set_reveal_child(True), search.grab_focus(), False)[2])
 
             visible_entries: list[LauncherEntry] = []
 

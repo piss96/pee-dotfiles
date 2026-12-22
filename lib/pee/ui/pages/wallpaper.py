@@ -160,7 +160,7 @@ def build_wallpaper_page(
 
     greeter_op_row = Adw.ActionRow(
         title="Liquid Glass Greeter Opacity",
-        subtitle="Adjust glass translucency across the login password capsule and corner User/Session pills",
+        subtitle="Adjust glass translucency across the password capsule and User/Session selector pills",
     )
     greeter_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.15, 0.80, 0.05)
     greeter_scale.set_size_request(180, -1)
@@ -177,7 +177,7 @@ def build_wallpaper_page(
 
     greeter_theme_row = Adw.ActionRow(
         title="Liquid Glass Greeter (greetd)",
-        subtitle="User & Session stay tucked in the corner; syncs wallpaper, avatar, accent, and glass opacity",
+        subtitle="Wallpaper + centered avatar; press any key to slide up password & User/Session selectors below",
     )
     preview_greeter_btn = Gtk.Button(label="Preview")
     preview_greeter_btn.set_valign(Gtk.Align.CENTER)

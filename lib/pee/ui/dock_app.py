@@ -349,6 +349,8 @@ def launch_dock(only_if_enabled: bool = False) -> int:
             hover_anim = bool(dock_cfg.get("hover_animation", True))
             running = _running_classes()
 
+            dock_btns: list[Gtk.Button] = []
+
             for item in dock_cfg.get("items", []):
                 item_id = str(item.get("id", ""))
                 name = str(item.get("name", "App"))
@@ -407,7 +409,25 @@ def launch_dock(only_if_enabled: bool = False) -> int:
                 drop.connect("drop", on_item_drop)
                 btn.add_controller(drop)
 
+                dock_btns.append(btn)
                 self.items_box.append(btn)
+
+            # Smooth liquid wave magnification on immediate neighbor icons (0% idle CPU!)
+            if hover_anim:
+                for idx, btn in enumerate(dock_btns):
+                    mot = Gtk.EventControllerMotion()
+
+                    def set_neighbors(active: bool, center: int = idx) -> None:
+                        for n_idx in (center - 1, center + 1):
+                            if 0 <= n_idx < len(dock_btns):
+                                if active:
+                                    dock_btns[n_idx].add_css_class("dock-item-neighbor")
+                                else:
+                                    dock_btns[n_idx].remove_css_class("dock-item-neighbor")
+
+                    mot.connect("enter", lambda *_a, fn=set_neighbors: fn(True))
+                    mot.connect("leave", lambda *_a, fn=set_neighbors: fn(False))
+                    btn.add_controller(mot)
 
     try:
         return PeeDockApp().run(None)

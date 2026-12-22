@@ -62,8 +62,8 @@ EOF
     shift
 done
 
-info() { printf "\033[1;34m[pee-dotfiles]\033[0m %s\n" "$*"; }
-warn() { printf "\033[1;33m[warning]\033[0m %s\n" "$*"; }
+info() { printf "\033[1;33m[pee-dotfiles]\033[0m %s\n" "$*"; }
+warn() { printf "\033[1;31m[warning]\033[0m %s\n" "$*"; }
 ok()   { printf "\033[1;32m[ok]\033[0m %s\n" "$*"; }
 
 # ── 0. Interactive Pre-Install Menu (All choices made once upfront!) ──────────

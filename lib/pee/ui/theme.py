@@ -81,6 +81,43 @@ window.pee-app-window .navigation-sidebar row:hover {{
     background-color: rgba(255, 255, 255, 0.08);
     border-color: rgba(255, 255, 255, 0.10);
     color: #ffffff;
+    padding-left: 8px;
+}}
+
+window.pee-app-window .navigation-sidebar row.pee-sidebar-header,
+window.pee-app-window .navigation-sidebar row.pee-sidebar-header:hover {{
+    background-color: transparent;
+    border-color: transparent;
+    padding-left: 5px;
+    margin-top: 10px;
+    margin-bottom: 2px;
+    color: rgba(180, 192, 224, 0.56);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+}}
+
+window.pee-app-window switch:checked {{
+    background-color: {accent};
+    box-shadow: 0 0 12px {acc_32};
+}}
+
+.pee-quick-tile {{
+    background-color: rgba(255, 255, 255, 0.055);
+    background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.02) 58%);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px;
+    padding: 12px 14px;
+    color: #f0f4fc;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 8px 20px rgba(0, 0, 0, 0.22);
+    transition: all 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}}
+
+.pee-quick-tile:hover {{
+    background-color: {acc_22};
+    border-color: {acc_52};
+    transform: translateY(-3px);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 12px 28px rgba(0, 0, 0, 0.32);
 }}
 
 window.pee-app-window .navigation-sidebar row:selected {{
@@ -488,7 +525,12 @@ window.pee-app-window button.suggested-action:hover {{
     background-color: rgba(255, 255, 255, 0.16);
     border-color: rgba(255, 255, 255, 0.26);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36);
-    transform: translateY(-7px) scale(1.16);
+    transform: translateY(-8px) scale(1.18);
+}}
+
+.dock-item-neighbor {{
+    background-color: rgba(255, 255, 255, 0.07);
+    transform: translateY(-3px) scale(1.07);
 }}
 
 .dock-item-clicked {{
