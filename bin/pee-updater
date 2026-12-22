@@ -193,6 +193,7 @@ def launch_update_gui(branch: str = "main") -> int:
 
         def do_activate(self) -> None:
             win = Adw.ApplicationWindow(application=self, title="pee-dotfiles Updates")
+            win.add_css_class("pee-app-window")
             win.set_default_size(520, 360)
             apply_css(win.get_display())
 

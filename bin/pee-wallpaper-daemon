@@ -46,40 +46,81 @@ def stop_wallpaper_engine() -> None:
     subprocess.run(["pkill", "-x", "linux-wallpaperengine"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def ensure_swww_daemon() -> bool:
-    if not shutil.which("swww"):
-        return False
-    res = subprocess.run(["swww", "query"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def resolve_wallpaper_backend() -> tuple[str | None, str | None]:
+    """Resolve active static/GIF wallpaper backend: prefer Arch's awww, fallback to swww."""
+    for cli, daemon in (("awww", "awww-daemon"), ("swww", "swww-daemon")):
+        cli_path = shutil.which(cli)
+        if cli_path:
+            return cli_path, shutil.which(daemon)
+    return None, None
+
+
+def ensure_wallpaper_daemon() -> str | None:
+    """Start awww-daemon (or swww-daemon) if needed and return the ready CLI binary path."""
+    cli, daemon = resolve_wallpaper_backend()
+    if not cli:
+        return None
+    res = subprocess.run([cli, "query"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if res.returncode == 0:
-        return True
-    daemon = shutil.which("swww-daemon")
+        return cli
     if not daemon:
-        return False
+        return None
     subprocess.Popen([daemon], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    for _ in range(15):
+    for _ in range(25):
         time.sleep(0.15)
-        if subprocess.run(["swww", "query"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-            return True
+        if subprocess.run([cli, "query"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            return cli
+    return None
+
+
+def apply_static_image(image_path: str, transition: str = "fade") -> bool:
+    if not image_path or not Path(image_path).exists():
+        return False
+    cli = ensure_wallpaper_daemon()
+    if cli:
+        cmd = [
+            cli,
+            "img",
+            str(image_path),
+            "--transition-type",
+            transition,
+            "--transition-duration",
+            "0.6",
+            "--transition-fps",
+            "60",
+        ]
+        return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+    # Minimal fallback if neither awww nor swww is installed yet
+    if shutil.which("swaybg"):
+        subprocess.run(["pkill", "-x", "swaybg"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(
+            ["swaybg", "-i", str(image_path), "-m", "fill"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return True
     return False
 
 
-def apply_swww_image(image_path: str, transition: str = "fade") -> bool:
-    if not image_path or not Path(image_path).exists():
-        return False
-    if not ensure_swww_daemon():
-        return False
-    cmd = [
-        "swww",
-        "img",
-        str(image_path),
-        "--transition-type",
-        transition,
-        "--transition-duration",
-        "0.6",
-        "--transition-fps",
-        "60",
+def _find_fallback_wallpaper(settings: dict) -> str:
+    """Find a bundled or user wallpaper so the desktop never boots into a blank gray screen."""
+    wp_dir = Path(settings.get("wallpaper", {}).get("pictures_dir") or Path.home() / "Pictures" / "Wallpapers").expanduser()
+    candidates = [
+        wp_dir / "01_midnight_peak.jpg",
+        Path(__file__).resolve().parent.parent / "assets" / "wallpapers" / "01_midnight_peak.jpg",
     ]
-    return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    for search_dir in (wp_dir, Path(__file__).resolve().parent.parent / "assets" / "wallpapers"):
+        if search_dir.is_dir():
+            for ext in ("*.jpg", "*.jpeg", "*.png", "*.webp"):
+                found = sorted(search_dir.glob(ext))
+                if found:
+                    return str(found[0])
+    return ""
 
 
 def run_matugen_if_enabled(image_path: str, settings: dict) -> None:
@@ -121,9 +162,9 @@ def set_desktop_wallpaper(kind: str, source: str, title: str = "", preview: str 
     if kind == "wallpaper_engine":
         stop_wallpaper_engine()
         prev = preview or resolve_we_preview(source, settings)
-        # Put static preview underneath via swww so transitions / lock / monitor hotplug never flash black
+        # Put static preview underneath via awww/swww so transitions / lock / monitor hotplug never flash black
         if prev:
-            apply_swww_image(prev, transition="simple")
+            apply_static_image(prev, transition="simple")
             run_matugen_if_enabled(prev, settings)
 
         if not shutil.which("linux-wallpaperengine"):
@@ -154,7 +195,7 @@ def set_desktop_wallpaper(kind: str, source: str, title: str = "", preview: str 
             WALLPAPER_ENGINE_PID_FILE.write_text(str(proc.pid), encoding="utf-8")
     else:
         stop_wallpaper_engine()
-        apply_swww_image(source, transition="fade")
+        apply_static_image(source, transition="fade")
         run_matugen_if_enabled(source, settings)
         prev = preview or source
 
@@ -221,16 +262,22 @@ def main() -> int:
     if args.cmd == "restore":
         settings = load_settings()
         desk = settings.get("wallpaper", {}).get("desktop", {})
-        if desk.get("source"):
+        src = str(desk.get("source") or "")
+        kind = str(desk.get("type") or "picture")
+        if src and (kind == "wallpaper_engine" or Path(src).expanduser().is_file()):
             set_desktop_wallpaper(
-                desk.get("type", "picture"),
-                desk["source"],
+                kind,
+                str(Path(src).expanduser()) if kind != "wallpaper_engine" else src,
                 title=desk.get("title", ""),
                 preview=desk.get("preview", ""),
                 persist=False,
             )
         else:
-            ensure_swww_daemon()
+            fallback = _find_fallback_wallpaper(settings)
+            if fallback:
+                set_desktop_wallpaper("picture", fallback, title=Path(fallback).stem, preview=fallback, persist=True)
+            else:
+                ensure_wallpaper_daemon()
         return 0
     if args.cmd == "set":
         set_desktop_wallpaper(args.kind, args.source, args.title, args.preview, persist=True)

@@ -1,62 +1,162 @@
 #!/usr/bin/env python3
-"""Minimalist GTK4 power/session popup for Waybar."""
+"""Fullscreen frosted-glass Power & Session Overlay (`Super + X`)."""
 
 from __future__ import annotations
 
+import getpass
+import socket
 import subprocess
 import sys
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.settings import load_settings
+from pee.ui.layer_shell import is_layer_shell_available, load_layer_shell
+from pee.ui.theme import apply_css
 
 
 def main() -> int:
+    Gtk4LayerShell = load_layer_shell()
+
     try:
         import gi  # type: ignore
 
         gi.require_version("Gtk", "4.0")
-        gi.require_version("Adw", "1")
-        from gi.repository import Adw, Gdk, Gtk  # type: ignore
+        from gi.repository import Gdk, Gtk  # type: ignore
     except Exception:
-        print("GTK4/Libadwaita not available.", file=sys.stderr)
+        print("GTK4 not available.", file=sys.stderr)
         return 1
 
-    class PowerApp(Adw.Application):
+    settings = load_settings()
+    accent = str(settings.get("home", {}).get("accent_color", "#89b4fa"))
+
+    actions: list[tuple[str, str, str, list[str], str]] = [
+        ("Lock", "L", "system-lock-screen-symbolic", ["hyprlock"], ""),
+        ("Suspend", "S", "weather-clear-night-symbolic", ["systemctl", "suspend"], "power-tile-suspend"),
+        ("Logout", "E", "system-log-out-symbolic", ["hyprctl", "dispatch", "hl.dsp.exit()"], "power-tile-logout"),
+        ("Reboot", "R", "system-reboot-symbolic", ["systemctl", "reboot"], "power-tile-reboot"),
+        ("Shutdown", "P", "system-shutdown-symbolic", ["systemctl", "poweroff"], "power-tile-shutdown"),
+    ]
+
+    class PowerApp(Gtk.Application):
         def __init__(self) -> None:
             super().__init__(application_id="dev.piss96.pee.PowerMenu")
 
         def do_activate(self) -> None:
-            win = Adw.ApplicationWindow(application=self, title="Power")
-            win.set_default_size(340, 120)
-            win.set_resizable(False)
+            existing = self.get_active_window()
+            if existing is not None:
+                existing.close()
+                return
+
+            win = Gtk.ApplicationWindow(application=self, title="Power Menu")
+            win.add_css_class("power-overlay-window")
+            win.set_decorated(False)
+            apply_css(win.get_display(), accent)
+
+            use_ls = is_layer_shell_available(Gtk4LayerShell)
+            if use_ls and Gtk4LayerShell is not None:
+                Gtk4LayerShell.init_for_window(win)
+                Gtk4LayerShell.set_layer(win, Gtk4LayerShell.Layer.OVERLAY)
+                Gtk4LayerShell.set_namespace(win, "pee-power-menu")
+                Gtk4LayerShell.set_keyboard_mode(win, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
+                for edge in (
+                    Gtk4LayerShell.Edge.TOP,
+                    Gtk4LayerShell.Edge.BOTTOM,
+                    Gtk4LayerShell.Edge.LEFT,
+                    Gtk4LayerShell.Edge.RIGHT,
+                ):
+                    Gtk4LayerShell.set_anchor(win, edge, True)
+                Gtk4LayerShell.set_exclusive_zone(win, -1)
+            else:
+                win.set_default_size(600, 210)
+                win.set_resizable(False)
+
+            def run_action(cmd: list[str]) -> None:
+                win.close()
+                subprocess.Popen(cmd, start_new_session=True)
+
+            dock = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+            dock.add_css_class("power-dock")
+            dock.set_halign(Gtk.Align.CENTER)
+            dock.set_valign(Gtk.Align.CENTER)
+
+            hdr = Gtk.Label(label=f"{getpass.getuser()}@{socket.gethostname()}  •  Session")
+            hdr.add_css_class("dim-label")
+            dock.append(hdr)
+
+            tiles = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            tiles.set_halign(Gtk.Align.CENTER)
+
+            key_map: dict[int, list[str]] = {}
+            for label, shortcut, icon, cmd, extra_cls in actions:
+                btn = Gtk.Button()
+                btn.add_css_class("power-tile")
+                if extra_cls:
+                    btn.add_css_class(extra_cls)
+
+                inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+                inner.set_halign(Gtk.Align.CENTER)
+                inner.set_valign(Gtk.Align.CENTER)
+
+                img = Gtk.Image.new_from_icon_name(icon)
+                img.set_pixel_size(30)
+                lbl = Gtk.Label(label=label)
+                lbl.add_css_class("heading")
+                kbd = Gtk.Label(label=shortcut)
+                kbd.add_css_class("pee-kbd")
+
+                inner.append(img)
+                inner.append(lbl)
+                inner.append(kbd)
+                btn.set_child(inner)
+                btn.connect("clicked", lambda _b, c=cmd: run_action(c))
+                tiles.append(btn)
+
+                key_map[getattr(Gdk, f"KEY_{shortcut.lower()}")] = cmd
+                key_map[getattr(Gdk, f"KEY_{shortcut.upper()}")] = cmd
+
+            dock.append(tiles)
+
+            hint = Gtk.Label(label="Press L / S / E / R / P  •  Esc or click outside to cancel")
+            hint.add_css_class("dim-label")
+            dock.append(hint)
+
+            def on_key(_c: Any, keyval: int, *_rest: Any) -> bool:
+                if keyval == Gdk.KEY_Escape:
+                    win.close()
+                    return True
+                if keyval in key_map:
+                    run_action(key_map[keyval])
+                    return True
+                return False
 
             key_ctrl = Gtk.EventControllerKey()
-            key_ctrl.connect("key-pressed", lambda _c, keyval, *_: win.close() if keyval == Gdk.KEY_Escape else False)
+            key_ctrl.connect("key-pressed", on_key)
             win.add_controller(key_ctrl)
 
-            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            box.set_margin_top(18)
-            box.set_margin_bottom(18)
-            box.set_margin_start(18)
-            box.set_margin_end(18)
-            box.set_halign(Gtk.Align.CENTER)
+            if use_ls:
+                backdrop = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                backdrop.add_css_class("power-backdrop")
+                backdrop.set_hexpand(True)
+                backdrop.set_vexpand(True)
+                dock.set_vexpand(True)
+                backdrop.append(dock)
 
-            actions = [
-                ("Lock", "system-lock-screen-symbolic", ["hyprlock"]),
-                ("Suspend", "weather-clear-night-symbolic", ["systemctl", "suspend"]),
-                ("Logout", "system-log-out-symbolic", ["hyprctl", "dispatch", "hl.dsp.exit()"]),
-                ("Reboot", "system-reboot-symbolic", ["systemctl", "reboot"]),
-                ("Shutdown", "system-shutdown-symbolic", ["systemctl", "poweroff"]),
-            ]
+                bg_click = Gtk.GestureClick(button=1)
 
-            for label, icon, cmd in actions:
-                btn = Gtk.Button()
-                btn.add_css_class("flat")
-                inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-                inner.append(Gtk.Image.new_from_icon_name(icon))
-                inner.append(Gtk.Label(label=label))
-                btn.set_child(inner)
-                btn.connect("clicked", lambda _b, c=cmd: (win.close(), subprocess.Popen(c)))
-                box.append(btn)
+                def on_bg_click(_g: Any, _n: int, x: float, y: float) -> None:
+                    alloc = dock.get_allocation()
+                    if not (alloc.x <= x <= alloc.x + alloc.width and alloc.y <= y <= alloc.y + alloc.height):
+                        win.close()
 
-            win.set_content(box)
+                bg_click.connect("pressed", on_bg_click)
+                backdrop.add_controller(bg_click)
+                win.set_child(backdrop)
+            else:
+                win.set_child(dock)
+
             win.present()
 
     return PowerApp().run(None)

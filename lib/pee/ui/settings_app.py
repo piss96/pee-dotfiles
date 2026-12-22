@@ -10,6 +10,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gtk  # type: ignore
 
+from .. import __version__
 from ..generators import apply_all
 from ..settings import load_settings, save_settings
 from .pages.about import build_about_page
@@ -53,11 +54,20 @@ class PeeSettingsApp(Adw.Application):
         self.dirty = False
 
     def do_activate(self) -> None:
-        win = Adw.ApplicationWindow(application=self, title="pee-dotfiles Settings")
-        win.set_default_size(1080, 720)
-        apply_css(win.get_display())
+        existing = self.get_active_window()
+        if existing is not None:
+            existing.present()
+            return
 
-        # Esc to close quickly if desired? Keep Ctrl+Q / Ctrl+S clean
+        win = Adw.ApplicationWindow(application=self, title="pee-dotfiles Settings")
+        win.add_css_class("pee-app-window")
+        win.set_default_size(1120, 740)
+        accent = str(self.settings.get("home", {}).get("accent_color", "#89b4fa"))
+        apply_css(win.get_display(), accent)
+
+        def preview_accent(hex_val: str) -> None:
+            apply_css(win.get_display(), hex_val)
+
         key_ctrl = Gtk.EventControllerKey()
 
         def on_key(_c: Any, keyval: int, _kc: int, state: Gdk.ModifierType) -> bool:
@@ -77,15 +87,17 @@ class PeeSettingsApp(Adw.Application):
         def notify_toast(msg: str) -> None:
             toast_overlay.add_toast(Adw.Toast(title=msg, timeout=3))
 
-        apply_btn = Gtk.Button(label="Apply")
+        apply_btn = Gtk.Button(label="Apply", tooltip_text="Save & apply all changes live (Ctrl+S)")
         apply_btn.add_css_class("suggested-action")
         status_lbl = Gtk.Label(label="Saved")
-        status_lbl.add_css_class("dim-label")
+        status_lbl.add_css_class("pee-status-saved")
 
         def mark_dirty() -> None:
             self.dirty = True
-            status_lbl.set_label("Unsaved changes")
-            apply_btn.set_label("Apply *")
+            status_lbl.set_label("Unsaved")
+            status_lbl.remove_css_class("pee-status-saved")
+            status_lbl.add_css_class("pee-status-dirty")
+            apply_btn.set_label("Apply Changes")
 
         def save_only() -> None:
             save_settings(self.settings)
@@ -93,24 +105,34 @@ class PeeSettingsApp(Adw.Application):
         def do_apply() -> None:
             save_settings(self.settings)
             apply_all(self.settings, reload_services=True)
+            preview_accent(str(self.settings.get("home", {}).get("accent_color", "#89b4fa")))
             self.dirty = False
             status_lbl.set_label("Applied")
+            status_lbl.remove_css_class("pee-status-dirty")
+            status_lbl.add_css_class("pee-status-saved")
             apply_btn.set_label("Apply")
-            notify_toast("Settings saved and applied!")
+            notify_toast("Settings saved and applied live!")
 
         apply_btn.connect("clicked", lambda *_: do_apply())
 
         split = Adw.NavigationSplitView()
-        split.set_min_sidebar_width(220)
-        split.set_max_sidebar_width(260)
+        split.set_min_sidebar_width(232)
+        split.set_max_sidebar_width(268)
 
         # ── Sidebar ───────────────────────────────────────────────────────────
         sidebar_toolbar = Adw.ToolbarView()
         sidebar_hdr = Adw.HeaderBar()
         sidebar_hdr.set_show_end_title_buttons(False)
-        brand = Gtk.Label(label="pee-dotfiles")
-        brand.add_css_class("title-4")
-        sidebar_hdr.set_title_widget(brand)
+
+        brand_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        brand_box.set_valign(Gtk.Align.CENTER)
+        brand_lbl = Gtk.Label(label="pee-dotfiles")
+        brand_lbl.add_css_class("title-4")
+        ver_pill = Gtk.Label(label=f"v{__version__}")
+        ver_pill.add_css_class("pee-brand-pill")
+        brand_box.append(brand_lbl)
+        brand_box.append(ver_pill)
+        sidebar_hdr.set_title_widget(brand_box)
         sidebar_toolbar.add_top_bar(sidebar_hdr)
 
         sidebar_list = Gtk.ListBox()
@@ -121,12 +143,14 @@ class PeeSettingsApp(Adw.Application):
         for sec_id, label, icon_name in SIDEBAR_SECTIONS:
             row = Gtk.ListBoxRow()
             row._section_id = sec_id  # type: ignore[attr-defined]
-            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            box.set_margin_top(7)
-            box.set_margin_bottom(7)
-            box.set_margin_start(8)
-            box.set_margin_end(8)
-            box.append(Gtk.Image.new_from_icon_name(icon_name))
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
+            box.set_margin_top(8)
+            box.set_margin_bottom(8)
+            box.set_margin_start(10)
+            box.set_margin_end(10)
+            ico = Gtk.Image.new_from_icon_name(icon_name)
+            ico.set_pixel_size(17)
+            box.append(ico)
             lbl = Gtk.Label(label=label, xalign=0)
             lbl.set_hexpand(True)
             box.append(lbl)
@@ -151,10 +175,10 @@ class PeeSettingsApp(Adw.Application):
 
         stack = Gtk.Stack()
         stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        stack.set_transition_duration(120)
+        stack.set_transition_duration(140)
 
         builders = {
-            "home": lambda: build_home_page(self.settings, mark_dirty, notify_toast, win),
+            "home": lambda: build_home_page(self.settings, mark_dirty, notify_toast, win, on_accent_change=preview_accent),
             "wallpaper": lambda: build_wallpaper_page(self.settings, mark_dirty, notify_toast, win),
             "screen": lambda: build_screen_page(self.settings, mark_dirty, notify_toast, win),
             "dock": lambda: build_dock_page(self.settings, mark_dirty, notify_toast, win),

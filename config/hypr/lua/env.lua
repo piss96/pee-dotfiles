@@ -25,6 +25,7 @@ hl.env("GLFW_IM_MODULE", "ibus")
 hl.env("XCURSOR_SIZE", "24")
 hl.env("HYPRCURSOR_SIZE", "24")
 hl.env("GTK_THEME", "Adwaita:dark")
+hl.env("QT_QPA_PLATFORMTHEME", "gtk3")
 
 -- Ensure ~/.local/bin is in PATH for all pee-* tools
 if home ~= "" and not path:find(home .. "/.local/bin", 1, true) then

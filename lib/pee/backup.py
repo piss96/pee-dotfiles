@@ -135,7 +135,15 @@ def run_doctor() -> list[dict[str, Any]]:
     check_bin("gnome-keyring-daemon", "GNOME Keyring (Secrets)", False, "Install `gnome-keyring libsecret`")
     check_bin("ffmpegthumbnailer", "Video Thumbnails (Nautilus)", False, "Install `ffmpegthumbnailer`")
     check_bin("waybar", "Waybar", True, "Install `waybar`")
-    check_bin("swww", "swww Wallpaper Daemon", True, "Install `swww`")
+    wp_backend = shutil.which("awww") or shutil.which("swww")
+    checks.append(
+        {
+            "category": "Core",
+            "name": "Wallpaper Daemon (awww / swww)",
+            "status": "ok" if wp_backend else "error",
+            "detail": wp_backend or "Install `awww` (or `swww`)",
+        }
+    )
     check_bin("swaync", "SwayNC Notifications", True, "Install `swaync`")
     check_bin("hyprlock", "Hyprlock", True, "Install `hyprlock`")
     check_bin("regreet", "Minimalist Greeter (greetd + ReGreet)", False, "Install `greetd greetd-regreet`")
@@ -149,22 +157,22 @@ def run_doctor() -> list[dict[str, Any]]:
     check_bin("linux-wallpaperengine", "Steam Wallpaper Engine", False, "Install AUR `linux-wallpaperengine-git`")
     check_bin("cava", "Cava Visualizer", False, "Install `cava`")
     check_bin("fcitx5", "Fcitx5 (Vietnamese Telex IME)", False, "Install `fcitx5 fcitx5-bamboo fcitx5-gtk`")
-    check_bin("matugen", "Matugen Auto-Theming", False, "Install `matugen-bin`")
+    check_bin("matugen", "Matugen Auto-Theming", False, "Install `matugen`")
     check_bin("fastfetch", "Fastfetch", False, "Install `fastfetch`")
-    check_bin("pw-play", "PipeWire Sound Player", False, "Install `pipewire-utils`")
+    check_bin("pw-play", "PipeWire Sound Player", False, "Install `pipewire`")
     check_bin("powerprofilesctl", "Power Profiles Daemon", False, "Install `power-profiles-daemon`")
 
     # Windows .exe support
     check_bin("wine", "Wine / Wine-Staging", False, "Install `wine-staging winetricks`")
     check_bin("winetricks", "Winetricks", False, "Install `winetricks`")
-    check_bin("umu-run", "UMU Launcher (Proton)", False, "Install AUR `umu-launcher`")
+    check_bin("umu-run", "UMU Launcher (Proton)", False, "Install `umu-launcher` (multilib)")
     check_bin("wrestool", "Icoutils (EXE Icon Extractor)", False, "Install `icoutils`")
 
     # Package managers
     check_bin("yay", "AUR Helper (yay)", False, "Install `yay` or `paru`")
     check_bin("flatpak", "Flatpak", False, "Install `flatpak`")
 
-    # Check GTK4 / Libadwaita Python bindings
+    # Check GTK4 / Libadwaita Python bindings & gtk4-layer-shell
     try:
         import gi  # type: ignore
 
@@ -180,6 +188,33 @@ def run_doctor() -> list[dict[str, Any]]:
                 "detail": f"Install `python-gobject gtk4 libadwaita` ({exc})",
             }
         )
+
+    ls_found = any(
+        Path(p).exists()
+        for p in (
+            "/usr/lib/libgtk4-layer-shell.so",
+            "/usr/lib/libgtk4-layer-shell.so.0",
+            "/usr/lib64/libgtk4-layer-shell.so",
+        )
+    )
+    checks.append(
+        {
+            "category": "UI",
+            "name": "GTK4 Layer Shell (Dock & Overlays)",
+            "status": "ok" if ls_found else "error",
+            "detail": "Available" if ls_found else "Install `gtk4-layer-shell`",
+        }
+    )
+
+    papirus_ok = Path("/usr/share/icons/Papirus-Dark").is_dir() or (Path.home() / ".local/share/icons/Papirus-Dark").is_dir()
+    checks.append(
+        {
+            "category": "UI",
+            "name": "Papirus-Dark Icon Theme",
+            "status": "ok" if papirus_ok else "warn",
+            "detail": "Installed" if papirus_ok else "Install `papirus-icon-theme`",
+        }
+    )
 
     # Check ~/.local/bin scripts symlinked
     local_bin = Path.home() / ".local" / "bin" / "pee-settings"

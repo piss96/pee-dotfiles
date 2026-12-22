@@ -36,53 +36,127 @@ def build_wallpaper_page(
     wp = settings["wallpaper"]
     live = wp["live"]
 
-    # ── 1. Desktop, Lockscreen, & Greeter Wallpapers ──────────────────────────
+    # ── 1. Desktop, Lockscreen, & Greeter Wallpapers (with Live Visual Previews) ─
+    from pathlib import Path
+
     targets_group = Adw.PreferencesGroup(
         title="Wallpaper Targets",
-        description="Pick wallpapers for your Desktop (Steam Wallpaper Engine / GIF / Pictures), Lockscreen, and Greeter.",
+        description="Preview and configure wallpapers for Desktop (Steam Wallpaper Engine / GIF / Pictures), Lockscreen, and Greeter.",
     )
 
     desk_info = wp.get("desktop", {})
-    desk_row = Adw.ActionRow(
-        title="Desktop Wallpaper",
-        subtitle=f"{desk_info.get('title') or desk_info.get('source') or 'Not set'} ({desk_info.get('type', 'picture')})",
+    desk_preview_path = str(desk_info.get("preview") or desk_info.get("source") or "")
+
+    cards_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    cards_row.set_homogeneous(True)
+    cards_row.set_margin_bottom(10)
+
+    def _set_pic(pic: Gtk.Picture, path_str: str) -> None:
+        if path_str and Path(path_str).expanduser().is_file():
+            pic.set_filename(str(Path(path_str).expanduser()))
+        elif desk_preview_path and Path(desk_preview_path).expanduser().is_file():
+            pic.set_filename(str(Path(desk_preview_path).expanduser()))
+
+    def make_target_card(
+        title: str,
+        badge_txt: str,
+        img_path: str,
+        btn_label: str,
+        on_click: Callable[[Gtk.Button], None],
+        primary: bool = False,
+    ) -> tuple[Gtk.Box, Gtk.Picture, Gtk.Label]:
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.add_css_class("pee-stat-card")
+
+        pic = Gtk.Picture()
+        pic.set_size_request(160, 96)
+        pic.set_content_fit(Gtk.ContentFit.COVER)
+        pic.add_css_class("pee-wp-thumb")
+        _set_pic(pic, img_path)
+        card.append(pic)
+
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        tl = Gtk.Label(label=title, xalign=0)
+        tl.add_css_class("heading")
+        tl.set_hexpand(True)
+        bg = Gtk.Label(label=badge_txt)
+        bg.add_css_class("pee-badge")
+        hdr.append(tl)
+        hdr.append(bg)
+        card.append(hdr)
+
+        sub = Gtk.Label(label=Path(img_path).name if img_path else "Desktop fallback", xalign=0)
+        sub.add_css_class("dim-label")
+        sub.set_ellipsize(3)
+        card.append(sub)
+
+        btn = Gtk.Button(label=btn_label)
+        if primary:
+            btn.add_css_class("suggested-action")
+        btn.connect("clicked", on_click)
+        card.append(btn)
+        return card, pic, sub
+
+    desk_kind = str(desk_info.get("type", "picture")).replace("_", " ").title()
+    desk_card, _desk_pic, _desk_sub = make_target_card(
+        "Desktop",
+        desk_kind,
+        desk_preview_path,
+        "Open Selector (Super+W)",
+        lambda *_: subprocess.Popen(["pee-wallpaper-selector"]),
+        primary=True,
     )
-    open_sel_btn = Gtk.Button(label="Open Selector (Super+W)")
-    open_sel_btn.set_valign(Gtk.Align.CENTER)
-    open_sel_btn.add_css_class("suggested-action")
-    open_sel_btn.connect("clicked", lambda *_: subprocess.Popen(["pee-wallpaper-selector"]))
-    desk_row.add_suffix(open_sel_btn)
-    targets_group.add(desk_row)
+    cards_row.append(desk_card)
 
-    def make_image_picker_row(title: str, key: str, daemon_cmd: str) -> Adw.ActionRow:
-        row = Adw.ActionRow(title=title, subtitle=str(wp.get(key) or "Using desktop wallpaper fallback"))
-        btn = Gtk.Button(label="Choose")
-        btn.set_valign(Gtk.Align.CENTER)
+    lock_pic_ref: list[Gtk.Picture] = []
+    lock_sub_ref: list[Gtk.Label] = []
+    greet_pic_ref: list[Gtk.Picture] = []
+    greet_sub_ref: list[Gtk.Label] = []
 
-        def on_pick(_b: Gtk.Button) -> None:
-            dialog = Gtk.FileDialog(title=f"Select {title}")
+    def open_target_picker(title: str, key: str, daemon_cmd: str, pic_ref: list[Gtk.Picture], sub_ref: list[Gtk.Label]) -> None:
+        dialog = Gtk.FileDialog(title=f"Select {title}")
 
-            def done(dlg: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-                try:
-                    f = dlg.open_finish(res)
-                    if f and f.get_path():
-                        p = f.get_path()
-                        wp[key] = p
-                        row.set_subtitle(p)
-                        mark_dirty()
-                        subprocess.Popen(["pee-wallpaper-daemon", daemon_cmd, p])
-                        notify_toast(f"{title} updated")
-                except Exception:
-                    pass
+        def done(dlg: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                f = dlg.open_finish(res)
+                if f and f.get_path():
+                    p = f.get_path()
+                    wp[key] = p
+                    if pic_ref:
+                        _set_pic(pic_ref[0], p)
+                    if sub_ref:
+                        sub_ref[0].set_label(Path(p).name)
+                    mark_dirty()
+                    subprocess.Popen(["pee-wallpaper-daemon", daemon_cmd, p])
+                    notify_toast(f"{title} updated")
+            except Exception:
+                pass
 
-            dialog.open(window, None, done)
+        dialog.open(window, None, done)
 
-        btn.connect("clicked", on_pick)
-        row.add_suffix(btn)
-        return row
+    lock_card, lock_pic, lock_sub = make_target_card(
+        "Lockscreen",
+        "Hyprlock",
+        str(wp.get("lockscreen") or ""),
+        "Choose Image",
+        lambda *_: open_target_picker("Lockscreen Wallpaper", "lockscreen", "set-lockscreen", lock_pic_ref, lock_sub_ref),
+    )
+    lock_pic_ref.append(lock_pic)
+    lock_sub_ref.append(lock_sub)
+    cards_row.append(lock_card)
 
-    targets_group.add(make_image_picker_row("Lockscreen Wallpaper (Hyprlock)", "lockscreen", "set-lockscreen"))
-    targets_group.add(make_image_picker_row("Greeter Wallpaper (Login Screen)", "greeter", "set-greeter"))
+    greet_card, greet_pic, greet_sub = make_target_card(
+        "Greeter",
+        "ReGreet",
+        str(wp.get("greeter") or ""),
+        "Choose Image",
+        lambda *_: open_target_picker("Greeter Wallpaper", "greeter", "set-greeter", greet_pic_ref, greet_sub_ref),
+    )
+    greet_pic_ref.append(greet_pic)
+    greet_sub_ref.append(greet_sub)
+    cards_row.append(greet_card)
+
+    targets_group.add(cards_row)
 
     greeter_theme_row = Adw.ActionRow(
         title="Minimalist Greeter Theme (greetd + ReGreet)",

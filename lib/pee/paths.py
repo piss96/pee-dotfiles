@@ -74,6 +74,8 @@ KITTY_DIR = XDG_CONFIG_HOME / "kitty"
 FOOT_DIR = XDG_CONFIG_HOME / "foot"
 MATUGEN_DIR = XDG_CONFIG_HOME / "matugen"
 CAVA_DIR = XDG_CONFIG_HOME / "cava"
+GTK3_DIR = XDG_CONFIG_HOME / "gtk-3.0"
+GTK4_DIR = XDG_CONFIG_HOME / "gtk-4.0"
 APPLICATIONS_DIR = XDG_DATA_HOME / "applications"
 ICONS_DIR = XDG_DATA_HOME / "icons" / "pee-win"
 
@@ -89,6 +91,7 @@ RECORDING_PID_FILE = RUNTIME_DIR / "recording.pid"
 RECORDING_FILE_TRACKER = RUNTIME_DIR / "recording.target"
 WALLPAPER_ENGINE_PID_FILE = RUNTIME_DIR / "wallpaper-engine.pid"
 DOCK_PID_FILE = RUNTIME_DIR / "dock.pid"
+WAYBAR_AUTOHIDE_PID_FILE = RUNTIME_DIR / "waybar-autohide.pid"
 
 
 def ensure_dirs() -> None:
@@ -107,6 +110,8 @@ def ensure_dirs() -> None:
         FASTFETCH_DIR,
         FCITX5_DIR,
         KITTY_DIR,
+        GTK3_DIR,
+        GTK4_DIR,
         APPLICATIONS_DIR,
         ICONS_DIR,
     ):

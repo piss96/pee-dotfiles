@@ -118,16 +118,62 @@ elif command -v paru >/dev/null 2>&1; then
     AUR_HELPER="paru"
 fi
 
+# Safely install official repo packages: filters out any unavailable/renamed target
+# so a single missing package can NEVER abort the entire pacman transaction.
+pacman_install_safe() {
+    local available_list pkg
+    local valid=() missing=()
+    available_list="$(pacman -Ssq 2>/dev/null || true; pacman -Sgq 2>/dev/null || true)"
+    if [ -z "$available_list" ]; then
+        sudo pacman -Sy --noconfirm >/dev/null 2>&1 || true
+        available_list="$(pacman -Ssq 2>/dev/null || true; pacman -Sgq 2>/dev/null || true)"
+    fi
+    if [ -z "$available_list" ]; then
+        sudo pacman -S --needed --noconfirm "$@" || warn "Some repo packages were unavailable; continuing."
+        return 0
+    fi
+
+    declare -A avail=()
+    while IFS= read -r pkg; do
+        [ -n "$pkg" ] && avail["$pkg"]=1
+    done <<< "$available_list"
+
+    for pkg in "$@"; do
+        if [ -n "${avail[$pkg]:-}" ]; then
+            valid+=("$pkg")
+        else
+            missing+=("$pkg")
+        fi
+    done
+
+    if [ "${#missing[@]}" -gt 0 ]; then
+        warn "Skipping unavailable official repo package(s): ${missing[*]}"
+    fi
+    if [ "${#valid[@]}" -gt 0 ]; then
+        sudo pacman -S --needed --noconfirm "${valid[@]}" || warn "pacman reported a non-fatal error; continuing."
+    fi
+}
+
+aur_install_safe() {
+    local helper="$1"
+    shift
+    local pkg
+    for pkg in "$@"; do
+        "$helper" -S --needed --noconfirm "$pkg" || warn "Optional AUR package '$pkg' skipped."
+    done
+}
+
 if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
-    info "Installing core Hyprland, Portals, Nautilus polish, Fonts & GTK4 stack..."
+    info "Installing core Hyprland, Waybar, Wallpaper, Portals, Icons, Fonts & GTK4 stack (official Arch binaries)..."
 
     CORE_PKGS=(
         # Hyprland core & desktop utilities
-        hyprland hyprlock hypridle hyprsunset
-        waybar swww swaync cava
+        hyprland hyprlock hypridle hyprsunset hyprpolkitagent
+        waybar awww swaync cava matugen
         kitty nautilus
         grim slurp wl-clipboard cliphist satty
-        pipewire wireplumber pipewire-pulse pipewire-utils
+        gpu-screen-recorder wf-recorder
+        pipewire wireplumber pipewire-pulse
         polkit-gnome network-manager-applet blueman pavucontrol
         power-profiles-daemon fastfetch
         # Portals, Keyring & Nautilus polish (screen sharing, thumbnails, Trash, MTP phones, archives)
@@ -135,37 +181,41 @@ if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
         gnome-keyring libsecret
         gvfs gvfs-mtp gvfs-smb gvfs-afc
         ffmpegthumbnailer webp-pixbuf-loader file-roller sushi
-        # GTK4 / Libadwaita / Python UI runtime
+        # GTK4 / Libadwaita / Python UI runtime & polished icon themes
         python python-gobject python-cairo python-pillow
         gtk4 libadwaita gtk4-layer-shell
-        # Input Methods (Fcitx5 core)
+        papirus-icon-theme adwaita-icon-theme
+        # Input Methods (Fcitx5 core — official repo)
         fcitx5 fcitx5-gtk fcitx5-qt fcitx5-configtool
         playerctl libnotify
         # Essential fonts (Nerd icons, modern UI, full CJK/Vietnamese/Emoji & web/Office fallbacks)
         ttf-jetbrains-mono-nerd ttf-firacode-nerd inter-font
         noto-fonts noto-fonts-cjk noto-fonts-emoji noto-fonts-extra
         ttf-dejavu ttf-liberation
-        git curl jq
+        git curl jq which
     )
 
-    # Add official-repo IME packages selected by user (e.g. fcitx5-mozc, fcitx5-hangul, fcitx5-chinese-addons)
+    # Add selected IME packages (fcitx5-bamboo, fcitx5-mozc, fcitx5-hangul, etc. are in Arch extra!)
+    AUR_IME_PKGS=()
     for ime_pkg in $IME_PACKAGES; do
-        if [ "$ime_pkg" != "fcitx5-bamboo" ]; then
+        if pacman -Si "$ime_pkg" >/dev/null 2>&1; then
             CORE_PKGS+=("$ime_pkg")
+        else
+            AUR_IME_PKGS+=("$ime_pkg")
         fi
     done
 
-    sudo pacman -S --needed --noconfirm "${CORE_PKGS[@]}" || warn "Some optional repo packages were unavailable; continuing."
+    pacman_install_safe "${CORE_PKGS[@]}"
 
-    # Install yay if no AUR helper exists
+    # Install yay only if user wants AUR extras and no AUR helper exists
     if [ -z "$AUR_HELPER" ]; then
-        if ask_yn "No AUR helper found. Install 'yay' for AUR, Wallpaper Engine, GPU Screen Recorder & IME engines?" "y"; then
-            if sudo pacman -S --needed --noconfirm base-devel git; then
+        if ask_yn "No AUR helper found. Install 'yay-bin' (prebuilt, ~10s) for optional AUR extras?" "y"; then
+            if pacman_install_safe base-devel git; then
                 tmpdir="$(mktemp -d)"
                 if git clone https://aur.archlinux.org/yay-bin.git "$tmpdir/yay-bin" && (cd "$tmpdir/yay-bin" && makepkg -si --noconfirm); then
                     AUR_HELPER="yay"
                 else
-                    warn "Failed to build yay; skipping AUR packages."
+                    warn "Failed to build yay-bin; skipping AUR packages."
                 fi
                 rm -rf "$tmpdir"
             else
@@ -175,39 +225,37 @@ if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
     fi
 
     if [ -n "$AUR_HELPER" ]; then
-        info "Installing AUR desktop helpers (gpu-screen-recorder, matugen, selected IME engines)..."
-        AUR_PKGS=(gpu-screen-recorder matugen-bin wf-recorder)
-        if [[ " $IME_PACKAGES " == *" fcitx5-bamboo "* ]]; then
-            AUR_PKGS+=(fcitx5-bamboo)
+        if [ "${#AUR_IME_PKGS[@]}" -gt 0 ]; then
+            info "Installing AUR IME package(s): ${AUR_IME_PKGS[*]}..."
+            aur_install_safe "$AUR_HELPER" "${AUR_IME_PKGS[@]}"
         fi
-        "$AUR_HELPER" -S --needed --noconfirm "${AUR_PKGS[@]}" || warn "Some AUR packages skipped."
 
-        if [ "$INSTALL_WALLPAPER_ENGINE" -eq 1 ] && ask_yn "Install Steam Wallpaper Engine backend (linux-wallpaperengine-git)?" "y"; then
-            "$AUR_HELPER" -S --needed --noconfirm linux-wallpaperengine-git || warn "linux-wallpaperengine-git skipped."
+        if [ "$INSTALL_WALLPAPER_ENGINE" -eq 1 ] && ask_yn "Install Steam Wallpaper Engine backend (linux-wallpaperengine-git — builds from C++ source, ~5-10 min)?" "n"; then
+            aur_install_safe "$AUR_HELPER" linux-wallpaperengine-git
         fi
     fi
 
     # Windows (.exe) auto-dependency stack
-    if [ "$INSTALL_WINDOWS" -eq 1 ] && ask_yn "Install Windows (.exe) support stack (multilib, wine-staging, winetricks, dxvk, icoutils, umu-launcher)?" "y"; then
+    if [ "$INSTALL_WINDOWS" -eq 1 ] && ask_yn "Install Windows (.exe) support stack (multilib, wine-staging, winetricks, umu-launcher, icoutils)?" "y"; then
         if grep -q '^#\[multilib\]' /etc/pacman.conf; then
             info "Enabling [multilib] repository in /etc/pacman.conf..."
             sudo sed -i '/^#\[multilib\]/,/^#Include = \/etc\/pacman.d\/mirrorlist/ s/^#//' /etc/pacman.conf || true
             sudo pacman -Sy --noconfirm || warn "pacman -Sy failed; continuing."
         fi
-        sudo pacman -S --needed --noconfirm \
-            wine-staging winetricks icoutils \
+        pacman_install_safe \
+            wine-staging winetricks icoutils umu-launcher \
             lib32-vulkan-icd-loader lib32-pipewire lib32-gnutls \
-            gamemode lib32-gamemode || warn "Some Wine packages skipped."
+            gamemode lib32-gamemode
         if [ -n "$AUR_HELPER" ]; then
-            "$AUR_HELPER" -S --needed --noconfirm umu-launcher dxvk-bin vkd3d-proton-bin || warn "Some AUR Windows packages skipped."
+            aur_install_safe "$AUR_HELPER" dxvk-bin vkd3d-proton-bin
         fi
     fi
 
     # CachyOS CPU & RAM Optimization stack
-    if [ "$INSTALL_PERF" -eq 1 ] && ask_yn "Install CachyOS-style CPU & RAM optimizations (zram-generator, earlyoom, ananicy-cpp)?" "y"; then
-        sudo pacman -S --needed --noconfirm zram-generator earlyoom gamemode || true
+    if [ "$INSTALL_PERF" -eq 1 ] && ask_yn "Install CachyOS-style CPU & RAM optimizations (zram-generator, earlyoom, ananicy-cpp, scx-scheds)?" "y"; then
+        pacman_install_safe zram-generator earlyoom gamemode ananicy-cpp scx-scheds
         if [ -n "$AUR_HELPER" ]; then
-            "$AUR_HELPER" -S --needed --noconfirm ananicy-cpp cachyos-ananicy-rules-git scx-scheds || warn "Some optional CachyOS AUR packages skipped."
+            aur_install_safe "$AUR_HELPER" cachyos-ananicy-rules
         fi
         sudo install -Dm644 "$REPO_DIR/system/99-pee-perf.conf" /etc/sysctl.d/99-pee-perf.conf || warn "Could not install sysctl perf config."
         sudo install -Dm644 "$REPO_DIR/system/zram-generator.conf" /etc/systemd/zram-generator.conf || warn "Could not install zram-generator.conf."
@@ -219,14 +267,14 @@ if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
 
     # Flatpak integration
     if [ "$INSTALL_FLATPAK" -eq 1 ] && ask_yn "Enable Flatpak + Flathub for the integrated Software manager?" "y"; then
-        sudo pacman -S --needed --noconfirm flatpak || true
+        pacman_install_safe flatpak
         flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
     fi
 
     # Minimalist Greeter (greetd + ReGreet frosted-glass login screen)
     if [ "$INSTALL_GREETER" -eq 1 ]; then
         info "Installing minimalist Wayland login screen (greetd + greetd-regreet)..."
-        sudo pacman -S --needed --noconfirm greetd greetd-regreet || warn "greetd/greetd-regreet skipped."
+        pacman_install_safe greetd greetd-regreet
         if sudo mkdir -p /etc/greetd /usr/share/backgrounds/pee-dotfiles && \
            sudo install -Dm644 "$REPO_DIR/config/greetd/config.toml" /etc/greetd/config.toml && \
            sudo install -Dm644 "$REPO_DIR/config/greetd/hyprland-greeter.lua" /etc/greetd/hyprland-greeter.lua && \

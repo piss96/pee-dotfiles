@@ -1,15 +1,16 @@
-"""Unified 3-Tab Minimalist Launcher (`Super + D`): Applications, File History, Clipboard + Safe Calc & Shell Runner."""
+"""Unified 3-Tab Spotlight Launcher (`Super + D`): Applications, File History, Clipboard + Safe Calc & Shell Runner."""
 
 from __future__ import annotations
 
 import ast
 import configparser
+import json
 import operator
 import os
 import shlex
 import shutil
+import signal
 import subprocess
-import tempfile
 import threading
 import time
 import urllib.parse
@@ -19,15 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import gi  # type: ignore
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk  # type: ignore
-
+from ..paths import DOCK_PID_FILE
 from ..settings import load_settings, save_settings
-from .theme import apply_css, load_css
-
 
 _SAFE_OPS: dict[type[ast.AST], Any] = {
     ast.Add: operator.add,
@@ -287,336 +281,474 @@ def pin_entry_to_dock(entry: LauncherEntry) -> None:
         )
     save_settings(settings)
     if settings.get("dock", {}).get("enabled", True):
-        subprocess.run(["pkill", "-f", "pee-dock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if DOCK_PID_FILE.exists():
+            try:
+                os.kill(int(DOCK_PID_FILE.read_text(encoding="utf-8").strip()), signal.SIGTERM)
+            except (ValueError, ProcessLookupError, OSError):
+                pass
+            DOCK_PID_FILE.unlink(missing_ok=True)
         subprocess.Popen(["pee-dock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
-def _load_clip_thumbnail_async(raw_line: str, img_widget: Gtk.Image) -> None:
-    """Decode a cliphist binary image entry into a tiny 48x32 thumbnail asynchronously."""
-    if not shutil.which("cliphist"):
-        return
+def launch_launcher(initial_tab: str | None = None) -> int:
+    from .layer_shell import is_layer_shell_available, load_layer_shell
+    from .theme import apply_css, load_css
 
-    def worker() -> None:
-        try:
-            proc = subprocess.run(["cliphist", "decode"], input=raw_line.encode("utf-8"), capture_output=True, timeout=3)
-            if proc.returncode != 0 or not proc.stdout:
-                return
-            loader = GdkPixbuf.PixbufLoader()
-            loader.write(proc.stdout)
-            loader.close()
-            pb = loader.get_pixbuf()
-            if pb is None:
-                return
-            scaled = pb.scale_simple(44, 30, GdkPixbuf.InterpType.BILINEAR)
-            if scaled is not None:
-                tex = Gdk.Texture.new_for_pixbuf(scaled)
-                GLib.idle_add(lambda: (img_widget.set_from_paintable(tex), False)[1])
-        except Exception:
-            pass
+    Gtk4LayerShell = load_layer_shell()
 
-    threading.Thread(target=worker, daemon=True).start()
+    import gi  # type: ignore
 
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # type: ignore
 
-class LauncherApp(Adw.Application):
-    def __init__(self, initial_tab: str | None = None) -> None:
-        super().__init__(application_id="dev.piss96.pee.Launcher")
-        self.settings = load_settings()
-        ln = self.settings.get("launcher", {})
-        self.active_tab = initial_tab or str(ln.get("default_tab", "applications"))
-        self.history_subfilter = "All"  # All | Opened | Modified | New
-        self.data: dict[str, list[LauncherEntry]] = {
-            "applications": scan_applications(),
-            "history": scan_file_history(self.settings),
-            "clipboard": scan_clipboard_history(self.settings),
-        }
-
-    def do_activate(self) -> None:
-        # Pressing Super + D while Launcher is already open toggles it cleanly closed!
-        existing = self.get_active_window()
-        if existing is not None:
-            existing.close()
+    def _load_clip_thumbnail_async(raw_line: str, img_widget: Gtk.Image) -> None:
+        if not shutil.which("cliphist"):
             return
 
-        ln = self.settings.get("launcher", {})
-        win = Adw.ApplicationWindow(application=self, title="pee-launcher")
-        win.set_default_size(int(ln.get("width", 640)), int(ln.get("height", 480)))
-        win.add_css_class("launcher-window")
-        apply_css(win.get_display())
-        ln_alpha = max(0.45, min(1.0, float(ln.get("transparency", 0.90))))
-        ln_css = Gtk.CssProvider()
-        load_css(ln_css, f".launcher-window {{ background-color: rgba(18, 19, 26, {ln_alpha:.2f}); }}")
-        win.get_style_context().add_provider(ln_css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        def worker() -> None:
+            try:
+                proc = subprocess.run(["cliphist", "decode"], input=raw_line.encode("utf-8"), capture_output=True, timeout=3)
+                if proc.returncode != 0 or not proc.stdout:
+                    return
+                loader = GdkPixbuf.PixbufLoader()
+                loader.write(proc.stdout)
+                loader.close()
+                pb = loader.get_pixbuf()
+                if pb is None:
+                    return
+                scaled = pb.scale_simple(48, 32, GdkPixbuf.InterpType.BILINEAR)
+                if scaled is not None:
+                    tex = Gdk.Texture.new_for_pixbuf(scaled)
+                    GLib.idle_add(lambda: (img_widget.set_from_paintable(tex), False)[1])
+            except Exception:
+                pass
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        root.set_margin_top(14)
-        root.set_margin_bottom(14)
-        root.set_margin_start(14)
-        root.set_margin_end(14)
+        threading.Thread(target=worker, daemon=True).start()
 
-        search = Gtk.SearchEntry(placeholder_text="Search apps, history, clipboard • math (24*365) • > cmd...")
-        search.add_css_class("launcher-search")
-        root.append(search)
+    class LauncherApp(Gtk.Application):
+        def __init__(self, start_tab: str | None = None) -> None:
+            super().__init__(application_id="dev.piss96.pee.Launcher")
+            self.settings = load_settings()
+            ln = self.settings.get("launcher", {})
+            self.active_tab = start_tab or str(ln.get("default_tab", "applications"))
+            self.history_subfilter = "All"
+            self.data: dict[str, list[LauncherEntry]] = {
+                "applications": scan_applications(),
+                "history": [],
+                "clipboard": scan_clipboard_history(self.settings),
+            }
 
-        tabs_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        tabs_bar.set_homogeneous(True)
-        tabs_bar.add_css_class("linked")
-
-        enabled_tabs: list[tuple[str, str]] = []
-        if ln.get("show_applications", True):
-            enabled_tabs.append(("applications", "Applications"))
-        if ln.get("show_history", True):
-            enabled_tabs.append(("history", "History"))
-        if ln.get("show_clipboard", True):
-            enabled_tabs.append(("clipboard", "Clipboard"))
-        if not enabled_tabs:
-            enabled_tabs = [("applications", "Applications")]
-        if self.active_tab not in [t[0] for t in enabled_tabs]:
-            self.active_tab = enabled_tabs[0][0]
-
-        tab_btns: dict[str, Gtk.ToggleButton] = {}
-        for tid, tlabel in enabled_tabs:
-            tb = Gtk.ToggleButton(label=tlabel)
-            tb.set_active(tid == self.active_tab)
-            tab_btns[tid] = tb
-            tabs_bar.append(tb)
-        root.append(tabs_bar)
-
-        hist_filter_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        hist_btns: dict[str, Gtk.ToggleButton] = {}
-        for tag in ("All", "Opened", "Modified", "New"):
-            hb = Gtk.ToggleButton(label=tag)
-            hb.set_active(tag == "All")
-            hist_btns[tag] = hb
-            hist_filter_box.append(hb)
-        root.append(hist_filter_box)
-
-        listbox = Gtk.ListBox()
-        listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
-        listbox.add_css_class("boxed-list")
-
-        scroll = Gtk.ScrolledWindow()
-        scroll.set_vexpand(True)
-        scroll.set_child(listbox)
-        root.append(scroll)
-
-        footer = Gtk.Label(
-            label="Enter: Open/Copy  •  Tab / Ctrl+1-3: Switch Mode  •  Pin: Dock  •  Esc: Close",
-            xalign=0.5,
-        )
-        footer.add_css_class("dim-label")
-        root.append(footer)
-
-        visible_entries: list[LauncherEntry] = []
-
-        def activate_entry(entry: LauncherEntry) -> None:
-            if not entry.payload:
+        def do_activate(self) -> None:
+            existing = self.get_active_window()
+            if existing is not None:
+                existing.close()
                 return
-            if entry.kind == "calc":
-                if shutil.which("wl-copy"):
-                    subprocess.run(["wl-copy"], input=entry.payload.encode("utf-8"), check=False)
-            elif entry.kind == "shell":
-                subprocess.Popen(["pee-terminal", "-e", "bash", "-lc", f"{entry.payload}; echo; read -n 1 -p 'Press any key...'"])
-            elif entry.kind == "app":
-                if shutil.which("hyprctl"):
-                    import json as _json
-                    subprocess.Popen(["hyprctl", "dispatch", f"hl.dsp.exec_cmd({_json.dumps(entry.payload)})"])
-                else:
-                    subprocess.Popen(shlex.split(entry.payload), start_new_session=True)
-            elif entry.kind == "history":
-                subprocess.Popen(["xdg-open", entry.payload], start_new_session=True)
-            elif entry.kind == "clipboard":
-                if shutil.which("cliphist") and shutil.which("wl-copy"):
-                    dec = subprocess.run(["cliphist", "decode"], input=entry.payload.encode("utf-8"), capture_output=True)
-                    if dec.returncode == 0:
-                        subprocess.run(["wl-copy"], input=dec.stdout, check=False)
-            win.close()
 
-        def delete_clip_entry(entry: LauncherEntry) -> None:
-            if shutil.which("cliphist") and entry.payload:
-                subprocess.run(["cliphist", "delete"], input=entry.payload.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                self.data["clipboard"] = [e for e in self.data["clipboard"] if e.payload != entry.payload]
-                render_list()
+            ln = self.settings.get("launcher", {})
+            accent = str(self.settings.get("home", {}).get("accent_color", "#89b4fa"))
+            card_w = max(560, int(ln.get("width", 680)))
+            card_h = max(420, int(ln.get("height", 520)))
+            ln_alpha = max(0.55, min(0.98, float(ln.get("transparency", 0.92))))
 
-        def render_list() -> None:
-            hist_filter_box.set_visible(self.active_tab == "history")
-            while (child := listbox.get_first_child()) is not None:
-                listbox.remove(child)
-            visible_entries.clear()
+            win = Gtk.ApplicationWindow(application=self, title="pee-launcher")
+            win.add_css_class("launcher-overlay-window")
+            win.set_decorated(False)
+            apply_css(win.get_display(), accent)
 
-            raw_q = search.get_text().strip()
-            q = raw_q.lower()
-
-            # Built-in instant safe calculator & `>` shell command runner
-            if raw_q.startswith(">") and len(raw_q) > 1:
-                cmd_str = raw_q[1:].strip()
-                visible_entries.append(
-                    LauncherEntry(
-                        kind="shell",
-                        title=cmd_str,
-                        subtitle="Run command in Kitty terminal",
-                        icon="utilities-terminal-symbolic",
-                        payload=cmd_str,
-                        tag="Run",
-                    )
-                )
+            use_ls = is_layer_shell_available(Gtk4LayerShell)
+            if use_ls and Gtk4LayerShell is not None:
+                Gtk4LayerShell.init_for_window(win)
+                Gtk4LayerShell.set_layer(win, Gtk4LayerShell.Layer.OVERLAY)
+                Gtk4LayerShell.set_namespace(win, "pee-launcher")
+                Gtk4LayerShell.set_keyboard_mode(win, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
+                for edge in (
+                    Gtk4LayerShell.Edge.TOP,
+                    Gtk4LayerShell.Edge.BOTTOM,
+                    Gtk4LayerShell.Edge.LEFT,
+                    Gtk4LayerShell.Edge.RIGHT,
+                ):
+                    Gtk4LayerShell.set_anchor(win, edge, True)
+                Gtk4LayerShell.set_exclusive_zone(win, -1)
             else:
-                calc_res = safe_eval_math(raw_q)
-                if calc_res is not None:
+                win.set_default_size(card_w, card_h)
+
+            # Floating frosted glass spotlight card
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            card.add_css_class("launcher-card")
+            card.set_size_request(card_w, card_h)
+            card.set_halign(Gtk.Align.CENTER)
+            card.set_valign(Gtk.Align.CENTER)
+            card.set_margin_top(16)
+            card.set_margin_bottom(16)
+            card.set_margin_start(16)
+            card.set_margin_end(16)
+
+            card_css = Gtk.CssProvider()
+            load_css(card_css, f".launcher-card {{ background-color: rgba(16, 18, 26, {ln_alpha:.2f}); }}")
+            card.get_style_context().add_provider(card_css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            inner.set_margin_top(16)
+            inner.set_margin_bottom(14)
+            inner.set_margin_start(16)
+            inner.set_margin_end(16)
+            inner.set_vexpand(True)
+
+            # Search bar
+            search = Gtk.SearchEntry(placeholder_text="Search apps, files, clipboard  •  math (24*365)  •  > run command...")
+            search.add_css_class("launcher-search")
+            inner.append(search)
+
+            # Segmented pill mode switcher
+            tabs_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            tabs_bar.set_homogeneous(True)
+            tabs_bar.add_css_class("launcher-tabs")
+
+            enabled_tabs: list[tuple[str, str, str]] = []
+            if ln.get("show_applications", True):
+                enabled_tabs.append(("applications", "Applications", "view-grid-symbolic"))
+            if ln.get("show_history", True):
+                enabled_tabs.append(("history", "History", "document-open-recent-symbolic"))
+            if ln.get("show_clipboard", True):
+                enabled_tabs.append(("clipboard", "Clipboard", "edit-paste-symbolic"))
+            if not enabled_tabs:
+                enabled_tabs = [("applications", "Applications", "view-grid-symbolic")]
+            if self.active_tab not in [t[0] for t in enabled_tabs]:
+                self.active_tab = enabled_tabs[0][0]
+
+            tab_btns: dict[str, Gtk.ToggleButton] = {}
+            tab_labels: dict[str, Gtk.Label] = {}
+            tab_titles: dict[str, str] = {}
+            for tid, tlabel, ticon in enabled_tabs:
+                tb = Gtk.ToggleButton()
+                tb.add_css_class("launcher-tab")
+                tb.set_active(tid == self.active_tab)
+                tb_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                tb_box.set_halign(Gtk.Align.CENTER)
+                tb_box.append(Gtk.Image.new_from_icon_name(ticon))
+                lbl = Gtk.Label(label=f"{tlabel} ({len(self.data.get(tid, []))})" if tid != "history" else tlabel)
+                tb_box.append(lbl)
+                tb.set_child(tb_box)
+                tab_btns[tid] = tb
+                tab_labels[tid] = lbl
+                tab_titles[tid] = tlabel
+                tabs_bar.append(tb)
+            inner.append(tabs_bar)
+
+            # History subfilter pills
+            hist_filter_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            hist_btns: dict[str, Gtk.ToggleButton] = {}
+            for tag in ("All", "Opened", "Modified", "New"):
+                hb = Gtk.ToggleButton(label=tag)
+                hb.add_css_class("pee-pill-toggle")
+                hb.set_active(tag == "All")
+                hist_btns[tag] = hb
+                hist_filter_box.append(hb)
+            inner.append(hist_filter_box)
+
+            # Results list
+            listbox = Gtk.ListBox()
+            listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+            listbox.add_css_class("launcher-list")
+
+            scroll = Gtk.ScrolledWindow()
+            scroll.set_vexpand(True)
+            scroll.set_child(listbox)
+            inner.append(scroll)
+
+            # Keycap hint footer
+            footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            footer.set_halign(Gtk.Align.CENTER)
+            for key_txt, desc_txt in (
+                ("↵", "Open / Copy"),
+                ("Tab", "Switch Mode"),
+                ("Ctrl+1-3", "Jump Tab"),
+                ("Esc", "Close"),
+            ):
+                pair = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+                kbd = Gtk.Label(label=key_txt)
+                kbd.add_css_class("pee-kbd")
+                desc = Gtk.Label(label=desc_txt)
+                desc.add_css_class("dim-label")
+                pair.append(kbd)
+                pair.append(desc)
+                footer.append(pair)
+            inner.append(footer)
+
+            card.append(inner)
+
+            if use_ls:
+                backdrop = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                backdrop.add_css_class("launcher-backdrop")
+                backdrop.set_hexpand(True)
+                backdrop.set_vexpand(True)
+                backdrop.append(card)
+                card.set_vexpand(True)
+
+                # Click outside the card to dismiss cleanly
+                bg_click = Gtk.GestureClick(button=1)
+
+                def on_bg_click(_g: Any, _n: int, x: float, y: float) -> None:
+                    alloc = card.get_allocation()
+                    if not (alloc.x <= x <= alloc.x + alloc.width and alloc.y <= y <= alloc.y + alloc.height):
+                        win.close()
+
+                bg_click.connect("pressed", on_bg_click)
+                backdrop.add_controller(bg_click)
+                win.set_child(backdrop)
+            else:
+                win.set_child(card)
+
+            visible_entries: list[LauncherEntry] = []
+
+            def update_tab_counts() -> None:
+                for tid, lbl in tab_labels.items():
+                    lbl.set_label(f"{tab_titles[tid]} ({len(self.data.get(tid, []))})")
+
+            def activate_entry(entry: LauncherEntry) -> None:
+                if not entry.payload:
+                    return
+                if entry.kind == "calc":
+                    if shutil.which("wl-copy"):
+                        subprocess.run(["wl-copy"], input=entry.payload.encode("utf-8"), check=False)
+                elif entry.kind == "shell":
+                    subprocess.Popen(["pee-terminal", "-e", "bash", "-lc", f"{entry.payload}; echo; read -n 1 -p 'Press any key...'"])
+                elif entry.kind == "app":
+                    if shutil.which("hyprctl"):
+                        subprocess.Popen(["hyprctl", "dispatch", f"hl.dsp.exec_cmd({json.dumps(entry.payload)})"])
+                    else:
+                        subprocess.Popen(shlex.split(entry.payload), start_new_session=True)
+                elif entry.kind == "history":
+                    subprocess.Popen(["xdg-open", entry.payload], start_new_session=True)
+                elif entry.kind == "clipboard":
+                    if shutil.which("cliphist") and shutil.which("wl-copy"):
+                        dec = subprocess.run(["cliphist", "decode"], input=entry.payload.encode("utf-8"), capture_output=True)
+                        if dec.returncode == 0:
+                            subprocess.run(["wl-copy"], input=dec.stdout, check=False)
+                win.close()
+
+            def delete_clip_entry(entry: LauncherEntry) -> None:
+                if shutil.which("cliphist") and entry.payload:
+                    subprocess.run(["cliphist", "delete"], input=entry.payload.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    self.data["clipboard"] = [e for e in self.data["clipboard"] if e.payload != entry.payload]
+                    update_tab_counts()
+                    render_list()
+
+            def render_list() -> None:
+                hist_filter_box.set_visible(self.active_tab == "history")
+                while (child := listbox.get_first_child()) is not None:
+                    listbox.remove(child)
+                visible_entries.clear()
+
+                raw_q = search.get_text().strip()
+                q = raw_q.lower()
+
+                if raw_q.startswith(">") and len(raw_q) > 1:
+                    cmd_str = raw_q[1:].strip()
                     visible_entries.append(
                         LauncherEntry(
-                            kind="calc",
-                            title=f"= {calc_res}",
-                            subtitle=f"{raw_q.lstrip('=').strip()}  •  Press Enter to copy result",
-                            icon="accessories-calculator-symbolic",
-                            payload=calc_res,
-                            tag="Calc",
+                            kind="shell",
+                            title=cmd_str,
+                            subtitle="Run command in Kitty terminal",
+                            icon="utilities-terminal-symbolic",
+                            payload=cmd_str,
+                            tag="Run",
                         )
                     )
-
-            items = self.data.get(self.active_tab, [])
-            for entry in items:
-                if self.active_tab == "history" and self.history_subfilter != "All" and entry.tag != self.history_subfilter:
-                    continue
-                if q and not raw_q.startswith(">") and q not in entry.title.lower() and q not in entry.subtitle.lower():
-                    continue
-                visible_entries.append(entry)
-
-            for entry in visible_entries[:60]:
-                row = Gtk.ListBoxRow()
-                row._entry = entry  # type: ignore[attr-defined]
-                hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-                hb.set_margin_top(6)
-                hb.set_margin_bottom(6)
-                hb.set_margin_start(8)
-                hb.set_margin_end(8)
-
-                if entry.icon and Path(entry.icon).is_file():
-                    img = Gtk.Image.new_from_file(entry.icon)
                 else:
-                    img = Gtk.Image.new_from_icon_name(entry.icon or "application-x-executable")
-                img.set_pixel_size(28)
-                if entry.kind == "clipboard" and entry.tag == "Image" and entry.payload:
-                    _load_clip_thumbnail_async(entry.payload, img)
-                hb.append(img)
+                    calc_res = safe_eval_math(raw_q)
+                    if calc_res is not None:
+                        visible_entries.append(
+                            LauncherEntry(
+                                kind="calc",
+                                title=f"= {calc_res}",
+                                subtitle=f"{raw_q.lstrip('=').strip()}  •  Press Enter to copy result",
+                                icon="accessories-calculator-symbolic",
+                                payload=calc_res,
+                                tag="Calc",
+                            )
+                        )
 
-                text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-                text_col.set_hexpand(True)
-                t_lbl = Gtk.Label(label=entry.title, xalign=0)
-                t_lbl.set_ellipsize(3)
-                s_lbl = Gtk.Label(label=entry.subtitle, xalign=0)
-                s_lbl.add_css_class("dim-label")
-                s_lbl.set_ellipsize(3)
-                text_col.append(t_lbl)
-                text_col.append(s_lbl)
-                hb.append(text_col)
+                items = self.data.get(self.active_tab, [])
+                for entry in items:
+                    if self.active_tab == "history" and self.history_subfilter != "All" and entry.tag != self.history_subfilter:
+                        continue
+                    if q and not raw_q.startswith(">") and q not in entry.title.lower() and q not in entry.subtitle.lower():
+                        continue
+                    visible_entries.append(entry)
 
-                if entry.tag:
-                    badge = Gtk.Label(label=entry.tag)
-                    badge.add_css_class("pee-badge")
-                    badge.set_valign(Gtk.Align.CENTER)
-                    hb.append(badge)
+                if not visible_entries:
+                    empty_row = Gtk.ListBoxRow()
+                    empty_row.set_selectable(False)
+                    empty_lbl = Gtk.Label(
+                        label="No matching items found" if q else "Nothing here yet",
+                        xalign=0.5,
+                    )
+                    empty_lbl.set_margin_top(28)
+                    empty_lbl.set_margin_bottom(28)
+                    empty_lbl.add_css_class("dim-label")
+                    empty_row.set_child(empty_lbl)
+                    listbox.append(empty_row)
+                    return
 
-                if entry.kind == "clipboard" and entry.payload:
-                    del_btn = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Delete Clipboard Entry")
-                    del_btn.add_css_class("flat")
-                    del_btn.set_valign(Gtk.Align.CENTER)
-                    del_btn.connect("clicked", lambda _b, e=entry: delete_clip_entry(e))
-                    hb.append(del_btn)
+                for entry in visible_entries[:60]:
+                    row = Gtk.ListBoxRow()
+                    row._entry = entry  # type: ignore[attr-defined]
+                    if entry.kind == "calc":
+                        row.add_css_class("launcher-calc-row")
+                    hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+                    hb.set_margin_top(7)
+                    hb.set_margin_bottom(7)
+                    hb.set_margin_start(10)
+                    hb.set_margin_end(10)
 
-                if entry.kind in ("app", "history", "clipboard") and entry.payload:
-                    pin_btn = Gtk.Button(icon_name="view-pin-symbolic", tooltip_text="Pin to Dock")
-                    pin_btn.add_css_class("flat")
-                    pin_btn.set_valign(Gtk.Align.CENTER)
-                    pin_btn.connect("clicked", lambda _b, e=entry: pin_entry_to_dock(e))
-                    hb.append(pin_btn)
+                    if entry.icon and Path(entry.icon).is_file():
+                        img = Gtk.Image.new_from_file(entry.icon)
+                    else:
+                        img = Gtk.Image.new_from_icon_name(entry.icon or "application-x-executable")
+                    img.set_pixel_size(32)
+                    if entry.kind == "clipboard" and entry.tag == "Image" and entry.payload:
+                        _load_clip_thumbnail_async(entry.payload, img)
+                    hb.append(img)
 
-                row.set_child(hb)
-                listbox.append(row)
+                    text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                    text_col.set_hexpand(True)
+                    t_lbl = Gtk.Label(label=entry.title, xalign=0)
+                    t_lbl.set_ellipsize(3)
+                    t_lbl.add_css_class("heading")
+                    s_lbl = Gtk.Label(label=entry.subtitle, xalign=0)
+                    s_lbl.add_css_class("dim-label")
+                    s_lbl.set_ellipsize(3)
+                    text_col.append(t_lbl)
+                    text_col.append(s_lbl)
+                    hb.append(text_col)
 
-            first = listbox.get_row_at_index(0)
-            if first:
-                listbox.select_row(first)
+                    if entry.tag:
+                        badge = Gtk.Label(label=entry.tag)
+                        badge.add_css_class("pee-badge")
+                        if entry.tag == "Windows":
+                            badge.add_css_class("pee-badge-win")
+                        elif entry.tag in ("Calc", "New"):
+                            badge.add_css_class("pee-badge-live")
+                        elif entry.tag in ("Run", "Modified"):
+                            badge.add_css_class("pee-badge-warn")
+                        badge.set_valign(Gtk.Align.CENTER)
+                        hb.append(badge)
 
-        in_tab_toggle = [False]
+                    if entry.kind == "clipboard" and entry.payload:
+                        del_btn = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Delete Clipboard Entry")
+                        del_btn.add_css_class("flat")
+                        del_btn.set_valign(Gtk.Align.CENTER)
+                        del_btn.connect("clicked", lambda _b, e=entry: delete_clip_entry(e))
+                        hb.append(del_btn)
 
-        def switch_tab(tid: str) -> None:
-            in_tab_toggle[0] = True
-            self.active_tab = tid
-            for k, btn in tab_btns.items():
-                btn.set_active(k == tid)
-            in_tab_toggle[0] = False
+                    if entry.kind in ("app", "history", "clipboard") and entry.payload:
+                        pin_btn = Gtk.Button(icon_name="view-pin-symbolic", tooltip_text="Pin to Dock")
+                        pin_btn.add_css_class("flat")
+                        pin_btn.set_valign(Gtk.Align.CENTER)
+                        pin_btn.connect("clicked", lambda _b, e=entry: pin_entry_to_dock(e))
+                        hb.append(pin_btn)
+
+                    row.set_child(hb)
+                    listbox.append(row)
+
+                first = listbox.get_row_at_index(0)
+                if first:
+                    listbox.select_row(first)
+
+            in_tab_toggle = [False]
+
+            def switch_tab(tid: str) -> None:
+                in_tab_toggle[0] = True
+                self.active_tab = tid
+                for k, btn in tab_btns.items():
+                    btn.set_active(k == tid)
+                in_tab_toggle[0] = False
+                render_list()
+                search.grab_focus()
+
+            for tid, tb in tab_btns.items():
+                tb.connect("toggled", lambda b, k=tid: switch_tab(k) if (b.get_active() and not in_tab_toggle[0]) else None)
+
+            in_hf_toggle = [False]
+
+            def switch_hf(tag: str) -> None:
+                in_hf_toggle[0] = True
+                self.history_subfilter = tag
+                for k, b in hist_btns.items():
+                    b.set_active(k == tag)
+                in_hf_toggle[0] = False
+                render_list()
+
+            for tag, hb in hist_btns.items():
+                hb.connect("toggled", lambda b, k=tag: switch_hf(k) if (b.get_active() and not in_hf_toggle[0]) else None)
+
+            search.connect("search-changed", lambda *_: render_list())
+            listbox.connect("row-activated", lambda _lb, row: activate_entry(getattr(row, "_entry")) if hasattr(row, "_entry") else None)
+
+            def on_key(_c: Any, keyval: int, _kc: int, state: Gdk.ModifierType) -> bool:
+                if keyval == Gdk.KEY_Escape:
+                    win.close()
+                    return True
+                if state & Gdk.ModifierType.CONTROL_MASK:
+                    ids = [t[0] for t in enabled_tabs]
+                    if keyval == Gdk.KEY_1 and len(ids) >= 1:
+                        switch_tab(ids[0])
+                        return True
+                    if keyval == Gdk.KEY_2 and len(ids) >= 2:
+                        switch_tab(ids[1])
+                        return True
+                    if keyval == Gdk.KEY_3 and len(ids) >= 3:
+                        switch_tab(ids[2])
+                        return True
+                if keyval == Gdk.KEY_Tab:
+                    ids = [t[0] for t in enabled_tabs]
+                    nxt = ids[(ids.index(self.active_tab) + 1) % len(ids)]
+                    switch_tab(nxt)
+                    return True
+                if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+                    sel = listbox.get_selected_row()
+                    if sel is not None and hasattr(sel, "_entry"):
+                        activate_entry(getattr(sel, "_entry"))
+                        return True
+                if keyval == Gdk.KEY_Down:
+                    sel = listbox.get_selected_row()
+                    idx = (sel.get_index() + 1) if sel else 0
+                    nxt_row = listbox.get_row_at_index(idx)
+                    if nxt_row and hasattr(nxt_row, "_entry"):
+                        listbox.select_row(nxt_row)
+                    return True
+                if keyval == Gdk.KEY_Up:
+                    sel = listbox.get_selected_row()
+                    if sel and sel.get_index() > 0:
+                        prev_row = listbox.get_row_at_index(sel.get_index() - 1)
+                        if prev_row and hasattr(prev_row, "_entry"):
+                            listbox.select_row(prev_row)
+                    return True
+                return False
+
+            key_ctrl = Gtk.EventControllerKey()
+            key_ctrl.connect("key-pressed", on_key)
+            win.add_controller(key_ctrl)
+
+            # Load file history asynchronously so Super+D opens in <30ms
+            def load_history_async() -> None:
+                hist = scan_file_history(self.settings)
+
+                def done() -> bool:
+                    self.data["history"] = hist
+                    update_tab_counts()
+                    if self.active_tab == "history":
+                        render_list()
+                    return False
+
+                GLib.idle_add(done)
+
+            threading.Thread(target=load_history_async, daemon=True).start()
+
             render_list()
+            win.present()
             search.grab_focus()
 
-        for tid, tb in tab_btns.items():
-            tb.connect("toggled", lambda b, k=tid: switch_tab(k) if (b.get_active() and not in_tab_toggle[0]) else None)
-
-        in_hf_toggle = [False]
-
-        def switch_hf(tag: str) -> None:
-            in_hf_toggle[0] = True
-            self.history_subfilter = tag
-            for k, b in hist_btns.items():
-                b.set_active(k == tag)
-            in_hf_toggle[0] = False
-            render_list()
-
-        for tag, hb in hist_btns.items():
-            hb.connect("toggled", lambda b, k=tag: switch_hf(k) if (b.get_active() and not in_hf_toggle[0]) else None)
-
-        search.connect("search-changed", lambda *_: render_list())
-        listbox.connect("row-activated", lambda _lb, row: activate_entry(getattr(row, "_entry")))
-
-        def on_key(_c: Any, keyval: int, _kc: int, state: Gdk.ModifierType) -> bool:
-            if keyval == Gdk.KEY_Escape:
-                win.close()
-                return True
-            if state & Gdk.ModifierType.CONTROL_MASK:
-                ids = [t[0] for t in enabled_tabs]
-                if keyval == Gdk.KEY_1 and len(ids) >= 1:
-                    switch_tab(ids[0])
-                    return True
-                if keyval == Gdk.KEY_2 and len(ids) >= 2:
-                    switch_tab(ids[1])
-                    return True
-                if keyval == Gdk.KEY_3 and len(ids) >= 3:
-                    switch_tab(ids[2])
-                    return True
-            if keyval == Gdk.KEY_Tab:
-                ids = [t[0] for t in enabled_tabs]
-                nxt = ids[(ids.index(self.active_tab) + 1) % len(ids)]
-                switch_tab(nxt)
-                return True
-            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
-                sel = listbox.get_selected_row()
-                if sel is not None:
-                    activate_entry(getattr(sel, "_entry"))
-                    return True
-            if keyval == Gdk.KEY_Down:
-                sel = listbox.get_selected_row()
-                idx = (sel.get_index() + 1) if sel else 0
-                nxt_row = listbox.get_row_at_index(idx)
-                if nxt_row:
-                    listbox.select_row(nxt_row)
-                return True
-            if keyval == Gdk.KEY_Up:
-                sel = listbox.get_selected_row()
-                if sel and sel.get_index() > 0:
-                    prev_row = listbox.get_row_at_index(sel.get_index() - 1)
-                    if prev_row:
-                        listbox.select_row(prev_row)
-                return True
-            return False
-
-        key_ctrl = Gtk.EventControllerKey()
-        key_ctrl.connect("key-pressed", on_key)
-        win.add_controller(key_ctrl)
-
-        render_list()
-        win.set_content(root)
-        win.present()
-        search.grab_focus()
-
-
-def launch_launcher(initial_tab: str | None = None) -> int:
-    return LauncherApp(initial_tab=initial_tab).run(None)
+    return LauncherApp(start_tab=initial_tab).run(None)

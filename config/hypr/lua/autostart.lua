@@ -1,13 +1,18 @@
 -- Lightweight autostart services for pee-dotfiles
 
 hl.on("hyprland.start", function()
-    -- Polkit authentication agent & GNOME Keyring (for Nautilus mounts, browsers, and pkexec)
-    hl.exec_cmd("/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 || /usr/lib/polkit-kde-authentication-agent-1 || lxqt-policykit-agent")
+    -- Polkit authentication agent (prefer native hyprpolkitagent) & GNOME Keyring
+    hl.exec_cmd("systemctl --user start hyprpolkitagent || /usr/lib/hyprpolkitagent || /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 || /usr/lib/polkit-kde-authentication-agent-1")
     hl.exec_cmd("gnome-keyring-daemon --start --components=secrets")
 
     -- Update D-Bus / systemd user environment for Wayland portals & screen sharing
     hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE")
     hl.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE")
+
+    -- Ensure crisp dark GTK theme, Papirus-Dark icons, and Inter typography across all portals & GTK apps
+    hl.exec_cmd("gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' 2>/dev/null || true")
+    hl.exec_cmd("gsettings set org.gnome.desktop.interface icon-theme 'Papirus-Dark' 2>/dev/null || true")
+    hl.exec_cmd("gsettings set org.gnome.desktop.interface font-name 'Inter 10' 2>/dev/null || true")
 
     -- Input Method (Vietnamese Telex + English)
     hl.exec_cmd("fcitx5 -d --replace")
@@ -19,10 +24,11 @@ hl.on("hyprland.start", function()
     -- Notifications (SwayNC)
     hl.exec_cmd("swaync")
 
-    -- Status Bar (Waybar)
+    -- Status Bar (Waybar) + optional autohide edge sensor
     hl.exec_cmd("waybar")
+    hl.exec_cmd("pee-waybar-autohide --if-enabled")
 
-    -- Wallpaper daemon (restores last Picture/GIF or Steam Wallpaper Engine) & IPC auto-pause watcher
+    -- Wallpaper daemon (awww/swww + Steam Wallpaper Engine) & IPC auto-pause watcher
     hl.exec_cmd("pee-wallpaper-daemon restore")
     hl.exec_cmd("pee-wallpaper-watcher")
 

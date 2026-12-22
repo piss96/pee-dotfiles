@@ -43,17 +43,21 @@ def build_home_page(
     mark_dirty: Callable[[], None],
     notify_toast: Callable[[str], None],
     window: Gtk.Window,
+    on_accent_change: Callable[[str], None] | None = None,
 ) -> Gtk.Widget:
+    import getpass
+    import socket
+
     page = Adw.PreferencesPage(title="Home", icon_name="user-home-symbolic")
     home = settings["home"]
 
-    # ── 1. User Profile Picture ───────────────────────────────────────────────
-    profile_group = Adw.PreferencesGroup(title="Profile", description="Your avatar syncs to Hyprlock and the greeter.")
-    profile_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
-    profile_box.add_css_class("pee-card")
+    # ── 1. Hero Profile & Live Anonymous Weather Dashboard ────────────────────
+    profile_group = Adw.PreferencesGroup()
+    hero_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+    hero_card.add_css_class("pee-hero-card")
 
     avatar_img = Gtk.Picture()
-    avatar_img.set_size_request(72, 72)
+    avatar_img.set_size_request(78, 78)
     avatar_img.set_content_fit(Gtk.ContentFit.COVER)
     avatar_img.add_css_class("pee-avatar")
 
@@ -65,23 +69,57 @@ def build_home_page(
             avatar_img.set_filename(str(p))
 
     refresh_avatar_preview()
-    profile_box.append(avatar_img)
+    hero_card.append(avatar_img)
 
-    info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
     info_col.set_hexpand(True)
     info_col.set_valign(Gtk.Align.CENTER)
-    title_lbl = Gtk.Label(label="Profile Picture", xalign=0)
-    title_lbl.add_css_class("title-3")
-    sub_lbl = Gtk.Label(label=str(home.get("avatar_path") or "No custom avatar selected"), xalign=0)
+
+    user_name = getpass.getuser()
+    host_name = socket.gethostname()
+    title_lbl = Gtk.Label(label=f"Welcome back, {user_name}", xalign=0)
+    title_lbl.add_css_class("title-2")
+    sub_lbl = Gtk.Label(label=f"{host_name}  •  Hyprland Desktop  •  Avatar syncs to Hyprlock & ReGreet", xalign=0)
     sub_lbl.add_css_class("dim-label")
     sub_lbl.set_ellipsize(3)
+
+    hero_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    hero_actions.set_margin_top(4)
+    pick_avatar_btn = Gtk.Button(label="Change Avatar")
+    pick_avatar_btn.add_css_class("suggested-action")
+    hero_actions.append(pick_avatar_btn)
+
     info_col.append(title_lbl)
     info_col.append(sub_lbl)
-    profile_box.append(info_col)
+    info_col.append(hero_actions)
+    hero_card.append(info_col)
 
-    pick_avatar_btn = Gtk.Button(label="Choose Image")
-    pick_avatar_btn.set_valign(Gtk.Align.CENTER)
-    pick_avatar_btn.add_css_class("suggested-action")
+    # Compact live weather pill right inside the Hero Dashboard
+    wx_hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    wx_hero.add_css_class("pee-stat-card")
+    wx_hero.set_valign(Gtk.Align.CENTER)
+    wx_hero.set_size_request(196, -1)
+
+    wx_hero_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    wx_temp_lbl = Gtk.Label(label="--°", xalign=0)
+    wx_temp_lbl.add_css_class("title-2")
+    wx_temp_lbl.set_hexpand(True)
+    wx_hero_refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh Anonymous Weather")
+    wx_hero_refresh.add_css_class("flat")
+    wx_hero_top.append(wx_temp_lbl)
+    wx_hero_top.append(wx_hero_refresh)
+
+    wx_loc_lbl = Gtk.Label(label="Detecting weather...", xalign=0)
+    wx_loc_lbl.add_css_class("heading")
+    wx_loc_lbl.set_ellipsize(3)
+    wx_cond_lbl = Gtk.Label(label="Anonymous IP lookup", xalign=0)
+    wx_cond_lbl.add_css_class("dim-label")
+    wx_cond_lbl.set_ellipsize(3)
+
+    wx_hero.append(wx_hero_top)
+    wx_hero.append(wx_loc_lbl)
+    wx_hero.append(wx_cond_lbl)
+    hero_card.append(wx_hero)
 
     def on_pick_avatar(_btn: Gtk.Button) -> None:
         dialog = Gtk.FileDialog(title="Select Profile Picture")
@@ -98,17 +136,16 @@ def build_home_page(
                 f = dlg.open_finish(res)
                 if f and f.get_path():
                     home["avatar_path"] = f.get_path()
-                    sub_lbl.set_label(f.get_path())
                     refresh_avatar_preview()
                     mark_dirty()
+                    notify_toast("Profile picture updated (click Apply to sync)")
             except Exception:
                 pass
 
         dialog.open(window, None, done)
 
     pick_avatar_btn.connect("clicked", on_pick_avatar)
-    profile_box.append(pick_avatar_btn)
-    profile_group.add(profile_box)
+    profile_group.add(hero_card)
     page.add(profile_group)
 
     # ── 2. Custom Fastfetch Logo (directly below Profile!) ────────────────────
@@ -183,9 +220,15 @@ def build_home_page(
                     wx_card.set_subtitle(
                         f"Feels like {data['feels_like']}{sym} • Humidity {data['humidity']}% • Wind {data['wind_kph']} km/h"
                     )
+                    wx_temp_lbl.set_label(f"{data['temp']}{sym}")
+                    wx_loc_lbl.set_label(str(data["location"]))
+                    wx_cond_lbl.set_label(f"{data['condition']} • {data['humidity']}% RH")
                 else:
                     wx_card.set_title("Weather unavailable")
                     wx_card.set_subtitle(str(data.get("condition", "Check internet connection")))
+                    wx_temp_lbl.set_label("--°")
+                    wx_loc_lbl.set_label("Offline")
+                    wx_cond_lbl.set_label("Click refresh to retry")
                 return False
 
             GLib.idle_add(update_ui)
@@ -193,6 +236,7 @@ def build_home_page(
         threading.Thread(target=worker, daemon=True).start()
 
     wx_refresh_btn.connect("clicked", lambda *_: load_weather_async(force=True))
+    wx_hero_refresh.connect("clicked", lambda *_: load_weather_async(force=True))
     wx_card.add_suffix(wx_refresh_btn)
     wx_group.add(wx_card)
 
@@ -362,6 +406,8 @@ def build_home_page(
                 b.add_css_class("color-swatch-active")
             else:
                 b.remove_css_class("color-swatch-active")
+        if on_accent_change is not None:
+            on_accent_change(hex_val)
         mark_dirty()
 
     for cname, chex in ACCENT_COLOR_PRESETS:

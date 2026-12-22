@@ -161,8 +161,11 @@ class TestPeeDotfilesCore(unittest.TestCase):
             wb_data = json.loads(wb_cfg.read_text(encoding="utf-8"))
             self.assertTrue(wb_data["start_hidden"])
             self.assertEqual(wb_data["hyprland/workspaces"]["persistent-workspaces"]["*"], 7)
+            self.assertEqual(wb_data["hyprland/workspaces"]["sort-by"], "number")
+            self.assertNotIn("sort-by-number", wb_data["hyprland/workspaces"])
+            self.assertEqual(wb_data["custom/notification"]["exec-if"], "command -v swaync-client")
             self.assertEqual(wb_data["margin-top"], 0)
-            self.assertIn("rgba(20, 21, 28, 0.72)", wb_css.read_text(encoding="utf-8"))
+            self.assertIn("rgba(18, 19, 28, 0.72)", wb_css.read_text(encoding="utf-8"))
 
             # SwayNC across all 7 requested positions
             for pos_id, _label in NOTIFICATION_POSITIONS:
@@ -498,6 +501,64 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertEqual(safe_eval_math("(10 + 5) / 2"), "7.5")  # type: ignore[operator]
         self.assertIsNone(safe_eval_math("__import__('os').system('id')"))  # type: ignore[operator]
         self.assertIsNone(safe_eval_math("firefox"))  # type: ignore[operator]
+
+    def test_gtk_theme_layer_shell_awww_and_installer(self) -> None:
+        from unittest import mock
+        import pee.generators as gen
+        from pee.settings import get_default_settings
+        from pee.ui.layer_shell import is_layer_shell_available
+        from pee.ui.theme import build_css
+
+        # 1. Theme CSS must scope opaque bg ONLY to pee-app-window and keep overlays 100% transparent
+        css = build_css("#cba6f7")
+        self.assertIn("#cba6f7", css)
+        self.assertIn("window.pee-app-window", css)
+        self.assertNotIn("\nwindow, .background {", css)
+        for overlay_cls in (
+            "window.dock-window",
+            "window.wp-selector-window",
+            "window.launcher-overlay-window",
+            "window.power-overlay-window",
+        ):
+            self.assertIn(overlay_cls, css)
+
+        # 2. GTK3 & GTK4 settings.ini generation
+        orig_gtk = (gen.GTK3_DIR, gen.GTK4_DIR)
+        try:
+            gen.GTK3_DIR = self.tmp_path / "gtk-3.0"
+            gen.GTK4_DIR = self.tmp_path / "gtk-4.0"
+            g3, g4 = gen.generate_gtk_settings(get_default_settings())
+            for p in (g3, g4):
+                txt = p.read_text(encoding="utf-8")
+                self.assertIn("gtk-application-prefer-dark-theme=1", txt)
+                self.assertIn("gtk-font-name=Inter 10", txt)
+        finally:
+            gen.GTK3_DIR, gen.GTK4_DIR = orig_gtk
+
+        # 3. layer_shell helper safely handles None
+        self.assertFalse(is_layer_shell_available(None))
+
+        # 4. Wallpaper daemon resolves Arch 2026 'awww' first and falls back to 'swww'
+        loader = importlib.machinery.SourceFileLoader("pee_wp_daemon_mod", str(REPO_ROOT / "bin" / "pee-wallpaper-daemon"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        wp_mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(wp_mod)
+
+        with mock.patch("shutil.which", side_effect=lambda b: f"/usr/bin/{b}" if b in ("awww", "awww-daemon") else None):
+            self.assertEqual(wp_mod.resolve_wallpaper_backend(), ("/usr/bin/awww", "/usr/bin/awww-daemon"))
+        with mock.patch("shutil.which", side_effect=lambda b: f"/usr/bin/{b}" if b in ("swww", "swww-daemon") else None):
+            self.assertEqual(wp_mod.resolve_wallpaper_backend(), ("/usr/bin/swww", "/usr/bin/swww-daemon"))
+
+        # 5. install.sh uses pacman_install_safe, awww, papirus-icon-theme, and has NO nonexistent pipewire-utils
+        inst = (REPO_ROOT / "install.sh").read_text(encoding="utf-8")
+        self.assertIn("pacman_install_safe()", inst)
+        self.assertIn("awww", inst)
+        self.assertIn("papirus-icon-theme", inst)
+        self.assertIn("hyprpolkitagent", inst)
+        self.assertNotIn("pipewire-utils", inst)
+        res = subprocess.run(["bash", "-n", str(REPO_ROOT / "install.sh")], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
 
 
 if __name__ == "__main__":

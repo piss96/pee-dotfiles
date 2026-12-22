@@ -46,9 +46,22 @@ hl.window_rule({
 })
 
 hl.window_rule({
+    name = "pee-dock-fallback",
+    match = { class = "^(dev\\.piss96\\.pee\\.Dock|pee-dock)$" },
+    float = true,
+    pin = true,
+    border_size = 0,
+    no_shadow = true,
+    no_blur = true,
+    no_initial_focus = true,
+})
+
+hl.window_rule({
     name = "pee-power-menu",
     match = { class = "^(dev\\.piss96\\.pee\\.PowerMenu|pee-power-menu)$" },
     float = true,
+    border_size = 0,
+    no_shadow = true,
     center = true,
     stay_focused = true,
 })
@@ -65,7 +78,21 @@ hl.layer_rule({
     name = "blur-pee-dock",
     match = { namespace = "pee-dock" },
     blur = true,
-    ignore_alpha = 0,
+    ignore_alpha = 0.1,
+})
+
+hl.layer_rule({
+    name = "blur-pee-launcher",
+    match = { namespace = "pee-launcher" },
+    blur = true,
+    ignore_alpha = 0.05,
+})
+
+hl.layer_rule({
+    name = "blur-pee-power-menu",
+    match = { namespace = "pee-power-menu" },
+    blur = true,
+    ignore_alpha = 0.05,
 })
 
 hl.layer_rule({

@@ -3,36 +3,51 @@
 
 from __future__ import annotations
 
-import ctypes
+import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
+from pee.paths import WAYBAR_AUTOHIDE_PID_FILE, ensure_dirs
 from pee.settings import load_settings
+from pee.ui.layer_shell import is_layer_shell_available, load_layer_shell
 
 
 def main() -> int:
-    try:
-        for libname in ("libgtk4-layer-shell.so.0", "libgtk4-layer-shell.so"):
-            try:
-                ctypes.CDLL(libname, mode=ctypes.RTLD_GLOBAL)
-                break
-            except OSError:
-                continue
+    parser = argparse.ArgumentParser(description="pee-dotfiles Waybar autohide sensor")
+    parser.add_argument("--if-enabled", action="store_true", help="Exit cleanly if Waybar is not in autohide mode")
+    args = parser.parse_args()
 
+    settings = load_settings()
+    wb = settings.get("waybar", {})
+    mode = str(wb.get("mode", "float"))
+    if args.if_enabled and mode not in ("autohide-float", "autohide-fill"):
+        return 0
+
+    Gtk4LayerShell = load_layer_shell()
+    if Gtk4LayerShell is None:
+        return 0
+
+    try:
         import gi  # type: ignore
 
         gi.require_version("Gtk", "4.0")
-        gi.require_version("Gtk4LayerShell", "1.0")
-        from gi.repository import GLib, Gtk, Gtk4LayerShell  # type: ignore
+        from gi.repository import GLib, Gtk  # type: ignore
     except Exception:
         return 0
 
-    position = str(load_settings().get("waybar", {}).get("position", "top"))
+    position = str(wb.get("position", "top"))
     if position not in ("top", "bottom", "left", "right"):
         position = "top"
+
+    ensure_dirs()
+    try:
+        WAYBAR_AUTOHIDE_PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
 
     class AutohideSensor(Gtk.Application):
         def __init__(self) -> None:
@@ -63,11 +78,16 @@ def main() -> int:
             return False
 
         def do_activate(self) -> None:
+            if not is_layer_shell_available(Gtk4LayerShell):
+                self.quit()
+                return
+
             win = Gtk.ApplicationWindow(application=self)
             vertical = position in ("left", "right")
             win.set_default_size(4 if vertical else 1920, 1080 if vertical else 3)
 
             Gtk4LayerShell.init_for_window(win)
+            Gtk4LayerShell.set_namespace(win, "pee-waybar-autohide")
             Gtk4LayerShell.set_layer(win, Gtk4LayerShell.Layer.OVERLAY)
             if position == "bottom":
                 Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.BOTTOM, True)
@@ -88,10 +108,11 @@ def main() -> int:
             Gtk4LayerShell.set_exclusive_zone(win, -1)
 
             css = Gtk.CssProvider()
+            css_str = "window, .background { background-color: transparent; background-image: none; box-shadow: none; }"
             if hasattr(css, "load_from_string"):
-                css.load_from_string("window { background: transparent; }")
+                css.load_from_string(css_str)
             else:
-                css.load_from_data(b"window { background: transparent; }")
+                css.load_from_data(css_str.encode())
             Gtk.StyleContext.add_provider_for_display(win.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
             motion = Gtk.EventControllerMotion()
@@ -100,7 +121,10 @@ def main() -> int:
             win.add_controller(motion)
             win.present()
 
-    return AutohideSensor().run(None)
+    try:
+        return AutohideSensor().run(None)
+    finally:
+        WAYBAR_AUTOHIDE_PID_FILE.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

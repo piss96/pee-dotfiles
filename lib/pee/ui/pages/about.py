@@ -1,4 +1,4 @@
-"""About page: System Specs (with conditional laptop Battery), Doctor, Backup/Rollback, and Credits."""
+"""About page: Hero Device Dashboard, Live Resource Gauges, System Specs (with conditional laptop Battery), Doctor, Backup/Rollback, and Credits."""
 
 from __future__ import annotations
 
@@ -18,6 +18,39 @@ from ...settings import load_settings
 from ...sysinfo import get_system_specs
 
 
+def _make_meter_tile(title: str, headline: str, detail: str, fraction: float, badge_text: str = "") -> Gtk.Box:
+    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    card.add_css_class("pee-stat-card")
+    card.set_hexpand(True)
+
+    top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    t_lbl = Gtk.Label(label=title, xalign=0)
+    t_lbl.add_css_class("dim-label")
+    t_lbl.set_hexpand(True)
+    top.append(t_lbl)
+    if badge_text:
+        b = Gtk.Label(label=badge_text)
+        b.add_css_class("pee-badge")
+        b.add_css_class("pee-badge-live")
+        top.append(b)
+    card.append(top)
+
+    val_lbl = Gtk.Label(label=headline, xalign=0)
+    val_lbl.add_css_class("title-3")
+    card.append(val_lbl)
+
+    bar = Gtk.ProgressBar()
+    bar.add_css_class("pee-meter")
+    bar.set_fraction(max(0.0, min(1.0, fraction)))
+    card.append(bar)
+
+    sub = Gtk.Label(label=detail, xalign=0)
+    sub.add_css_class("dim-label")
+    sub.set_ellipsize(3)
+    card.append(sub)
+    return card
+
+
 def build_about_page(
     settings: dict[str, Any],
     mark_dirty: Callable[[], None],
@@ -26,12 +59,86 @@ def build_about_page(
 ) -> Gtk.Widget:
     page = Adw.PreferencesPage(title="About", icon_name="help-about-symbolic")
     specs = get_system_specs()
-
-    # ── 1. System Specifications ──────────────────────────────────────────────
-    specs_group = Adw.PreferencesGroup(title="System Specifications")
     mem = specs["memory"]
     sto = specs["storage"]
+    bat = specs.get("battery")
 
+    # ── 0. Hero Device & Live Resource Gauges ─────────────────────────────────
+    hero_group = Adw.PreferencesGroup()
+    hero_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+
+    hero_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+    hero_card.add_css_class("pee-hero-card")
+
+    ico = Gtk.Image.new_from_icon_name("computer-symbolic")
+    ico.set_pixel_size(48)
+    hero_card.append(ico)
+
+    hero_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    hero_txt.set_hexpand(True)
+    h_title = Gtk.Label(label=specs["model"], xalign=0)
+    h_title.add_css_class("title-2")
+    h_title.set_ellipsize(3)
+    h_sub = Gtk.Label(label=f"{specs['distro']}  •  {specs['os']}  •  {specs['user']}", xalign=0)
+    h_sub.add_css_class("dim-label")
+    h_sub.set_ellipsize(3)
+    hero_txt.append(h_title)
+    hero_txt.append(h_sub)
+    hero_card.append(hero_txt)
+
+    ver_badge = Gtk.Label(label=f"pee-dotfiles v{__version__}")
+    ver_badge.add_css_class("pee-brand-pill")
+    ver_badge.set_valign(Gtk.Align.CENTER)
+    hero_card.append(ver_badge)
+    hero_wrap.append(hero_card)
+
+    meters_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    meters_row.set_homogeneous(True)
+
+    mem_total = max(0.1, float(mem.get("total_gb", 1.0)))
+    mem_used = float(mem.get("used_gb", 0.0))
+    meters_row.append(
+        _make_meter_tile(
+            "Memory",
+            f"{mem_used} / {mem_total} GB",
+            f"{int((mem_used / mem_total) * 100)}% used",
+            mem_used / mem_total,
+            badge_text="ZRAM" if mem.get("zram_active") else "",
+        )
+    )
+
+    sto_pct = float(sto.get("percent", 0))
+    meters_row.append(
+        _make_meter_tile(
+            "Storage (/)",
+            f"{sto['used_gb']} / {sto['total_gb']} GB",
+            f"{sto_pct}% used",
+            sto_pct / 100.0,
+        )
+    )
+
+    # Battery tile ONLY shown on laptops with a detected battery
+    if bat is not None:
+        cap = int(bat.get("capacity", 0))
+        b_detail = str(bat.get("status", "Unknown"))
+        if bat.get("health_percent") is not None:
+            b_detail += f" • Health {bat['health_percent']}%"
+        meters_row.append(
+            _make_meter_tile(
+                "Battery",
+                f"{cap}%",
+                b_detail,
+                cap / 100.0,
+                badge_text="Laptop",
+            )
+        )
+
+    hero_wrap.append(meters_row)
+    hero_group.add(hero_wrap)
+    page.add(hero_group)
+
+    # ── 1. Detailed Hardware Specifications ───────────────────────────────────
+    specs_group = Adw.PreferencesGroup(title="System Specifications")
     rows: list[tuple[str, str]] = [
         ("OS", specs["os"]),
         ("Distro", specs["distro"]),
@@ -45,9 +152,6 @@ def build_about_page(
             f"{mem['used_gb']} GB / {mem['total_gb']} GB" + ("  •  ZRAM Active" if mem["zram_active"] else ""),
         ),
     ]
-
-    # Battery is ONLY shown if running on a laptop with a detected battery!
-    bat = specs.get("battery")
     if bat is not None:
         bat_desc = f"{bat['capacity']}% ({bat['status']})"
         if bat.get("health_percent") is not None:
@@ -79,14 +183,25 @@ def build_about_page(
     upd_row.add_suffix(upd_btn)
     maint_group.add(upd_row)
 
-    # Doctor Health Check
-    doc_exp = Adw.ExpanderRow(title="Doctor (Health Check)", subtitle="Verify Arch/AUR tools, GTK4 bindings, and symlinks")
-    for chk in run_doctor():
-        sym = {"ok": "✓", "warn": "!", "error": "✗"}.get(chk["status"], "?")
-        doc_exp.add_row(Adw.ActionRow(title=f"[{sym}] {chk['name']}", subtitle=f"{chk['category']} — {chk['detail']}"))
+    # Color-coded Doctor Health Check
+    doc_results = run_doctor()
+    ok_cnt = sum(1 for c in doc_results if c["status"] == "ok")
+    err_cnt = sum(1 for c in doc_results if c["status"] == "error")
+    doc_exp = Adw.ExpanderRow(
+        title="Doctor (Health Check)",
+        subtitle=f"{ok_cnt}/{len(doc_results)} checks passing" + (f" • {err_cnt} core missing" if err_cnt else " • All core healthy"),
+    )
+    for chk in doc_results:
+        row = Adw.ActionRow(title=chk["name"], subtitle=f"{chk['category']} — {chk['detail']}")
+        badge = Gtk.Label(label={"ok": "OK", "warn": "OPTIONAL", "error": "MISSING"}.get(chk["status"], "?"))
+        badge.add_css_class("pee-badge")
+        badge.add_css_class({"ok": "pee-badge-live", "warn": "pee-badge-warn", "error": "pee-badge-err"}.get(chk["status"], ""))
+        badge.set_valign(Gtk.Align.CENTER)
+        row.add_suffix(badge)
+        doc_exp.add_row(row)
     maint_group.add(doc_exp)
 
-    # Backup & Rollback (live-refreshable snapshot list!)
+    # Backup & Rollback
     bak_row = Adw.ActionRow(title="Config Snapshots & Rollback", subtitle="Auto-created before every install or GitHub update")
     bak_btn = Gtk.Button(label="Backup Now")
     bak_btn.set_valign(Gtk.Align.CENTER)
@@ -144,7 +259,7 @@ def build_about_page(
     cred_group.add(
         Adw.ActionRow(
             title="Open-Source Ecosystem",
-            subtitle="Hyprland, Waybar, GTK4 & Libadwaita, swww, linux-wallpaperengine, SwayNC, Hyprlock, Hyprsunset, Cava, Matugen, grim/slurp, gpu-screen-recorder, cliphist, fcitx5-bamboo, Wine/UMU/DXVK, and CachyOS tuning.",
+            subtitle="Hyprland, Waybar, GTK4 & Libadwaita, gtk4-layer-shell, awww / swww, linux-wallpaperengine, SwayNC, Hyprlock, Hyprsunset, Cava, Matugen, grim/slurp, gpu-screen-recorder, cliphist, fcitx5-bamboo, Papirus Icons, Wine/UMU/DXVK, and CachyOS tuning.",
         )
     )
     cred_group.add(
