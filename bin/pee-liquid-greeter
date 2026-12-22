@@ -642,17 +642,6 @@ def main() -> int:
                 return
 
             win = Gtk.ApplicationWindow(application=self, title="pee-liquid-greeter")
-            win.add_css_class("pee-greeter-window")
-            win.set_decorated(False)
-
-            prov = Gtk.CssProvider()
-            css_str = build_greeter_css(accent, glass_opacity, preview_mode=preview_mode)
-            if hasattr(prov, "load_from_string"):
-                prov.load_from_string(css_str)
-            else:
-                prov.load_from_data(css_str.encode("utf-8"))
-            Gtk.StyleContext.add_provider_for_display(win.get_display(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-
             use_ls = False
             if Gtk4LayerShell is not None:
                 try:
@@ -675,6 +664,17 @@ def main() -> int:
                 Gtk4LayerShell.set_exclusive_zone(win, -1)
             else:
                 win.fullscreen()
+
+            win.add_css_class("pee-greeter-window")
+            win.set_decorated(False)
+
+            prov = Gtk.CssProvider()
+            css_str = build_greeter_css(accent, glass_opacity, preview_mode=preview_mode)
+            if hasattr(prov, "load_from_string"):
+                prov.load_from_string(css_str)
+            else:
+                prov.load_from_data(css_str.encode("utf-8"))
+            Gtk.StyleContext.add_provider_for_display(win.get_display(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
             root = Gtk.Overlay()
             root.set_hexpand(True)

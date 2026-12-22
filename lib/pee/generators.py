@@ -210,7 +210,6 @@ hl.config({{
         enabled = true,
     }},
     misc = {{
-        vfr = true,
         vrr = 1,
         middle_click_paste = false,
         disable_hyprland_logo = true,
@@ -275,7 +274,6 @@ hl.config({{
         enabled = true,
     }},
     misc = {{
-        vfr = true,
         vrr = 1,
         middle_click_paste = false,
         disable_hyprland_logo = true,

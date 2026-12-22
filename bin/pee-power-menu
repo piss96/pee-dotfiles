@@ -51,10 +51,6 @@ def main() -> int:
                 return
 
             win = Gtk.ApplicationWindow(application=self, title="Power Menu")
-            win.add_css_class("power-overlay-window")
-            win.set_decorated(False)
-            apply_css(win.get_display(), accent)
-
             use_ls = is_layer_shell_available(Gtk4LayerShell)
             if use_ls and Gtk4LayerShell is not None:
                 Gtk4LayerShell.init_for_window(win)
@@ -72,6 +68,10 @@ def main() -> int:
             else:
                 win.set_default_size(600, 210)
                 win.set_resizable(False)
+
+            win.add_css_class("power-overlay-window")
+            win.set_decorated(False)
+            apply_css(win.get_display(), accent)
 
             def run_action(cmd: list[str]) -> None:
                 win.close()

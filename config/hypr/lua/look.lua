@@ -46,7 +46,6 @@ hl.config({
         force_zero_scaling = true,
     },
     misc = {
-        vfr = true,
         vrr = 1,
         middle_click_paste = false,
         disable_hyprland_logo = true,

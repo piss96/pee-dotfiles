@@ -86,7 +86,7 @@ def launch_dock(only_if_enabled: bool = False) -> int:
         return 0
 
     from .layer_shell import is_layer_shell_available, load_layer_shell
-    from .theme import apply_css, load_css
+    from .theme import apply_css, load_css, resolve_icon_name
 
     Gtk4LayerShell = load_layer_shell()
 
@@ -109,6 +109,7 @@ def launch_dock(only_if_enabled: bool = False) -> int:
             self.bar_box: Gtk.Box | None = None
             self.items_box: Gtk.Box | None = None
             self.revealer: Gtk.Revealer | None = None
+            self._display: Any = None
             self._dot_entries: list[tuple[dict[str, Any], Gtk.Box]] = []
 
         def do_activate(self) -> None:
@@ -123,11 +124,6 @@ def launch_dock(only_if_enabled: bool = False) -> int:
             vertical = pos in ("left", "right")
 
             win = Gtk.ApplicationWindow(application=self, title="pee-dock")
-            win.add_css_class("dock-window")
-            win.set_decorated(False)
-            win.set_resizable(False)
-            apply_css(win.get_display(), accent)
-
             use_ls = is_layer_shell_available(Gtk4LayerShell)
             if use_ls and Gtk4LayerShell is not None:
                 Gtk4LayerShell.init_for_window(win)
@@ -145,6 +141,12 @@ def launch_dock(only_if_enabled: bool = False) -> int:
                     Gtk4LayerShell.set_exclusive_zone(win, 0)
                 else:
                     Gtk4LayerShell.auto_exclusive_zone_enable(win)
+
+            win.add_css_class("dock-window")
+            win.set_decorated(False)
+            win.set_resizable(False)
+            self._display = win.get_display()
+            apply_css(self._display, accent)
 
             outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL if vertical else Gtk.Orientation.VERTICAL, spacing=0)
             if pos == "left":
@@ -368,7 +370,8 @@ def launch_dock(only_if_enabled: bool = False) -> int:
                 if Path(icon_name).is_file():
                     img = Gtk.Image.new_from_file(icon_name)
                 else:
-                    img = Gtk.Image.new_from_icon_name(icon_name)
+                    resolved_icon = resolve_icon_name(self._display, icon_name)
+                    img = Gtk.Image.new_from_icon_name(resolved_icon)
                 img.set_pixel_size(icon_size)
                 inner.append(img)
 

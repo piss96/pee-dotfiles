@@ -292,7 +292,7 @@ def pin_entry_to_dock(entry: LauncherEntry) -> None:
 
 def launch_launcher(initial_tab: str | None = None) -> int:
     from .layer_shell import is_layer_shell_available, load_layer_shell
-    from .theme import apply_css, load_css
+    from .theme import apply_css, load_css, resolve_icon_name
 
     Gtk4LayerShell = load_layer_shell()
 
@@ -352,10 +352,6 @@ def launch_launcher(initial_tab: str | None = None) -> int:
             ln_alpha = max(0.55, min(0.98, float(ln.get("transparency", 0.92))))
 
             win = Gtk.ApplicationWindow(application=self, title="pee-launcher")
-            win.add_css_class("launcher-overlay-window")
-            win.set_decorated(False)
-            apply_css(win.get_display(), accent)
-
             use_ls = is_layer_shell_available(Gtk4LayerShell)
             if use_ls and Gtk4LayerShell is not None:
                 Gtk4LayerShell.init_for_window(win)
@@ -372,6 +368,10 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                 Gtk4LayerShell.set_exclusive_zone(win, -1)
             else:
                 win.set_default_size(card_w, card_h)
+
+            win.add_css_class("launcher-overlay-window")
+            win.set_decorated(False)
+            apply_css(win.get_display(), accent)
 
             # Floating frosted glass spotlight card
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -616,7 +616,7 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                     if entry.icon and Path(entry.icon).is_file():
                         img = Gtk.Image.new_from_file(entry.icon)
                     else:
-                        img = Gtk.Image.new_from_icon_name(entry.icon or "application-x-executable")
+                        img = Gtk.Image.new_from_icon_name(resolve_icon_name(win.get_display(), entry.icon or "application-x-executable"))
                     img.set_pixel_size(32)
                     if entry.kind == "clipboard" and entry.tag == "Image" and entry.payload:
                         _load_clip_thumbnail_async(entry.payload, img)

@@ -646,3 +646,57 @@ def apply_css(display: object, accent_hex: str | None = None) -> None:
         _DISPLAY_PROVIDERS[key] = provider
 
     load_css(provider, build_css(accent_hex))
+
+
+_ICON_FALLBACKS: dict[str, tuple[str, ...]] = {
+    "kitty": ("kitty", "utilities-terminal", "utilities-terminal-symbolic"),
+    "utilities-terminal": ("utilities-terminal", "kitty", "utilities-terminal-symbolic"),
+    "org.gnome.Nautilus": ("org.gnome.Nautilus", "system-file-manager", "folder", "system-file-manager-symbolic", "folder-symbolic"),
+    "system-file-manager": ("system-file-manager", "org.gnome.Nautilus", "folder", "system-file-manager-symbolic", "folder-symbolic"),
+    "web-browser": ("web-browser", "firefox", "chromium", "internet-web-browser", "web-browser-symbolic", "globe-symbolic"),
+    "preferences-desktop-wallpaper": (
+        "preferences-desktop-wallpaper",
+        "preferences-desktop-wallpaper-symbolic",
+        "image-x-generic",
+        "image-x-generic-symbolic",
+        "emblem-photos-symbolic",
+    ),
+    "edit-paste": ("edit-paste", "edit-paste-symbolic", "accessories-clipboard"),
+    "preferences-system": ("preferences-system", "preferences-system-symbolic", "emblem-system-symbolic", "applications-system-symbolic"),
+}
+
+
+def resolve_icon_name(display: object | None, icon_name: str, fallback: str = "application-x-executable-symbolic") -> str:
+    """Resolve an icon name against the active GTK4 IconTheme so broken missing-image triangles never appear."""
+    name = (icon_name or "").strip()
+    candidates: list[str] = []
+    if name:
+        candidates.append(name)
+        for cand in _ICON_FALLBACKS.get(name, ()):
+            if cand not in candidates:
+                candidates.append(cand)
+        if not name.endswith("-symbolic"):
+            sym = f"{name}-symbolic"
+            if sym not in candidates:
+                candidates.append(sym)
+    if fallback not in candidates:
+        candidates.append(fallback)
+
+    if display is None:
+        return candidates[0]
+
+    try:
+        import gi  # type: ignore
+
+        gi.require_version("Gtk", "4.0")
+        from gi.repository import Gtk  # type: ignore
+
+        theme = Gtk.IconTheme.get_for_display(display)
+        for cand in candidates:
+            if theme.has_icon(cand):
+                return cand
+    except Exception:
+        pass
+
+    return candidates[0]
+

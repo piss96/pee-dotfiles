@@ -54,6 +54,7 @@ hl.window_rule({
     no_shadow = true,
     no_blur = true,
     no_initial_focus = true,
+    move = { "(monitor_w - window_w) * 0.5", "monitor_h - window_h - 10" },
 })
 
 hl.window_rule({

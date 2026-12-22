@@ -92,7 +92,7 @@ class TestPeeDotfilesCore(unittest.TestCase):
             self.assertIn("passes = 3", look_custom)
             self.assertIn("active_opacity = 0.92", look_custom)
             self.assertIn("inactive_opacity = 0.84", look_custom)
-            self.assertIn("vfr = true", look_custom)
+            self.assertNotIn("vfr =", look_custom)
             self.assertIn("middle_click_paste = false", look_custom)
             self.assertIn('style = "slidefade 16%"', look_custom)
             kitty_custom = gen.generate_kitty_overrides(settings).read_text(encoding="utf-8")
@@ -516,7 +516,7 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         import pee.generators as gen
         from pee.settings import get_default_settings
         from pee.ui.layer_shell import is_layer_shell_available
-        from pee.ui.theme import build_css
+        from pee.ui.theme import build_css, resolve_icon_name
 
         # 1. Theme CSS must scope opaque bg ONLY to pee-app-window and keep overlays 100% transparent
         css = build_css("#cba6f7")
@@ -530,6 +530,8 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
             "window.power-overlay-window",
         ):
             self.assertIn(overlay_cls, css)
+        self.assertEqual(resolve_icon_name(None, ""), "application-x-executable-symbolic")
+        self.assertEqual(resolve_icon_name(None, "preferences-system"), "preferences-system")
 
         # 2. GTK3 & GTK4 settings.ini generation
         orig_gtk = (gen.GTK3_DIR, gen.GTK4_DIR)
@@ -544,8 +546,10 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         finally:
             gen.GTK3_DIR, gen.GTK4_DIR = orig_gtk
 
-        # 3. layer_shell helper safely handles None
+        # 3. layer_shell helper safely handles None, and NO static Lua config uses removed Hyprland 0.57 misc.vfr
         self.assertFalse(is_layer_shell_available(None))
+        for lua_file in (REPO_ROOT / "config").rglob("*.lua"):
+            self.assertNotIn("vfr =", lua_file.read_text(encoding="utf-8"), f"Invalid misc.vfr found in {lua_file}")
 
         # 4. Wallpaper daemon resolves Arch 2026 'awww' first and falls back to 'swww'
         loader = importlib.machinery.SourceFileLoader("pee_wp_daemon_mod", str(REPO_ROOT / "bin" / "pee-wallpaper-daemon"))
@@ -559,9 +563,10 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         with mock.patch("shutil.which", side_effect=lambda b: f"/usr/bin/{b}" if b in ("swww", "swww-daemon") else None):
             self.assertEqual(wp_mod.resolve_wallpaper_backend(), ("/usr/bin/swww", "/usr/bin/swww-daemon"))
 
-        # 5. install.sh uses single-pass pacman_install_safe, ParallelDownloads, awww, papirus-icon-theme, and skips bloat
+        # 5. install.sh uses single-pass pacman_install_safe with per-package fallback, ParallelDownloads, awww, papirus-icon-theme
         inst = (REPO_ROOT / "install.sh").read_text(encoding="utf-8")
         self.assertIn("pacman_install_safe()", inst)
+        self.assertIn("still_missing", inst)
         self.assertIn("ParallelDownloads = 8", inst)
         self.assertIn("pee-liquid-greeter", inst)
         self.assertIn("awww", inst)

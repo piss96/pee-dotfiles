@@ -128,12 +128,15 @@ fi
 
 # Filters candidate official repo targets against live sync DBs so ONE renamed/missing package
 # can NEVER abort the batch, then installs everything in ONE fast parallel pacman transaction.
+# If a single conflicting package (e.g., swww vs awww, pulseaudio vs pipewire-pulse) aborts
+# the batch, automatically refreshes DBs and installs remaining missing packages individually.
 pacman_install_safe() {
     local available_list pkg
-    local valid=() missing=()
-    available_list="$(pacman -Ssq 2>/dev/null || true; pacman -Sgq 2>/dev/null || true)"
+    local valid=() missing=() still_missing=()
+
+    sudo pacman -Sy --noconfirm >/dev/null 2>&1 || true
+    available_list="$(pacman -Slq 2>/dev/null || true; pacman -Sgq 2>/dev/null || true)"
     if [ -z "$available_list" ]; then
-        sudo pacman -Sy --noconfirm >/dev/null 2>&1 || true
         available_list="$(pacman -Ssq 2>/dev/null || true; pacman -Sgq 2>/dev/null || true)"
     fi
     if [ -z "$available_list" ]; then
@@ -150,6 +153,13 @@ pacman_install_safe() {
     for pkg in "$@"; do
         [ -n "${seen[$pkg]:-}" ] && continue
         seen["$pkg"]=1
+        # Avoid silent conflict aborts if user already has legacy swww or pulseaudio installed
+        if [ "$pkg" = "awww" ] && pacman -Qq swww >/dev/null 2>&1 && ! pacman -Qq awww >/dev/null 2>&1; then
+            continue
+        fi
+        if [ "$pkg" = "pipewire-pulse" ] && pacman -Qq pulseaudio >/dev/null 2>&1 && ! pacman -Qq pipewire-pulse >/dev/null 2>&1; then
+            continue
+        fi
         if [ -n "${avail[$pkg]:-}" ]; then
             valid+=("$pkg")
         else
@@ -161,7 +171,16 @@ pacman_install_safe() {
         warn "Skipping unavailable official repo package(s): ${missing[*]}"
     fi
     if [ "${#valid[@]}" -gt 0 ]; then
-        sudo pacman -S --needed --noconfirm "${valid[@]}" || warn "pacman reported a non-fatal error; continuing."
+        if ! sudo pacman -S --needed --noconfirm "${valid[@]}"; then
+            warn "Batch pacman transaction hit a conflict/error — retrying missing packages individually so core UI deps always install..."
+            for pkg in "${valid[@]}"; do
+                pacman -Qq "$pkg" >/dev/null 2>&1 && continue
+                still_missing+=("$pkg")
+            done
+            for pkg in "${still_missing[@]}"; do
+                sudo pacman -S --needed --noconfirm "$pkg" || warn "Skipped conflicting/unavailable package '$pkg'."
+            done
+        fi
     fi
 }
 
@@ -376,7 +395,7 @@ for unit in pee-updater.service pee-updater.timer pee-nightlight.service pee-nig
 done
 
 # ── 6. Install Liquid Glass Greeter (greetd + pee-liquid-greeter + fallback) ──
-if [ "$INSTALL_GREETER" -eq 1 ] && [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
+if [ "$INSTALL_GREETER" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
     info "Configuring Liquid Glass Wayland Login Screen (greetd + pee-liquid-greeter)..."
     if sudo mkdir -p /etc/greetd /usr/share/backgrounds/pee-dotfiles /var/cache/pee-greeter && \
        sudo install -Dm755 "$REPO_DIR/bin/pee-liquid-greeter" /usr/local/bin/pee-liquid-greeter && \
@@ -386,9 +405,15 @@ if [ "$INSTALL_GREETER" -eq 1 ] && [ "$INSTALL_PKGS" -eq 1 ] && command -v pacma
        sudo install -Dm644 "$REPO_DIR/config/greetd/regreet.css" /etc/greetd/regreet.css; then
         sudo rm -f /etc/greetd/hyprland-greeter.conf || true
         sudo chown greeter:greeter /var/cache/pee-greeter 2>/dev/null || sudo chmod 777 /var/cache/pee-greeter 2>/dev/null || true
-        if [ -f "$REPO_DIR/assets/wallpapers/01_midnight_peak.jpg" ]; then
+        if [ -f "$REPO_DIR/assets/wallpapers/01_midnight_peak.jpg" ] && [ ! -f /usr/share/backgrounds/pee-dotfiles/greeter.jpg ]; then
             sudo install -Dm644 "$REPO_DIR/assets/wallpapers/01_midnight_peak.jpg" /usr/share/backgrounds/pee-dotfiles/greeter.jpg || true
         fi
+        for av_src in "$HOME/.config/pee-dotfiles/avatar.png" "$HOME/.face"; do
+            if [ -f "$av_src" ]; then
+                sudo install -Dm644 "$av_src" /usr/share/backgrounds/pee-dotfiles/avatar.png || true
+                break
+            fi
+        done
         # Write default greeter theme JSON (pre-selecting current user + Hyprland!)
         sudo tee /etc/greetd/pee-greeter.json >/dev/null <<EOF
 {
@@ -404,7 +429,7 @@ EOF
             sudo systemctl is-enabled "${dm}.service" >/dev/null 2>&1 && sudo systemctl disable "${dm}.service" || true
         done
         sudo systemctl enable greetd.service 2>/dev/null || warn "Could not enable greetd.service automatically."
-        ok "Liquid Glass Greeter installed! (User & Session tucked cleanly in corner)"
+        ok "Liquid Glass Greeter installed! (Profile Picture + press any key to unlock)"
     else
         warn "Could not write /etc/greetd configs (run 'pee-greeter apply --enable' later)."
     fi

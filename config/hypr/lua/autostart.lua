@@ -24,8 +24,8 @@ hl.on("hyprland.start", function()
     -- Notifications (SwayNC)
     hl.exec_cmd("swaync")
 
-    -- Status Bar (Waybar) + optional autohide edge sensor
-    hl.exec_cmd("waybar")
+    -- Status Bar (Waybar) + optional autohide edge sensor (wait briefly for D-Bus env)
+    hl.exec_cmd("bash -lc 'sleep 0.4; pgrep -x waybar >/dev/null || waybar >/tmp/pee-waybar.log 2>&1'")
     hl.exec_cmd("pee-waybar-autohide --if-enabled")
 
     -- Wallpaper daemon (awww/swww + Steam Wallpaper Engine) & IPC auto-pause watcher
