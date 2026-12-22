@@ -66,19 +66,21 @@ hl.window_rule({
     stay_focused = true,
 })
 
--- ── Native Hyprland Frosted Glass Blur for Layer Surfaces ─────────────────────
+-- ── Native Hyprland Liquid Glass Blur for Layer Surfaces & Popovers ───────────
 hl.layer_rule({
     name = "blur-waybar",
     match = { namespace = "waybar" },
     blur = true,
-    ignore_alpha = 0,
+    blur_popups = true,
+    ignore_alpha = 0.05,
 })
 
 hl.layer_rule({
     name = "blur-pee-dock",
     match = { namespace = "pee-dock" },
     blur = true,
-    ignore_alpha = 0.1,
+    blur_popups = true,
+    ignore_alpha = 0.08,
 })
 
 hl.layer_rule({
@@ -96,17 +98,25 @@ hl.layer_rule({
 })
 
 hl.layer_rule({
+    name = "blur-pee-greeter",
+    match = { namespace = "pee-greeter" },
+    blur = true,
+    blur_popups = true,
+    ignore_alpha = 0.05,
+})
+
+hl.layer_rule({
     name = "blur-swaync-cc",
     match = { namespace = "swaync-control-center" },
     blur = true,
-    ignore_alpha = 0,
+    ignore_alpha = 0.05,
 })
 
 hl.layer_rule({
     name = "blur-swaync-notif",
     match = { namespace = "swaync-notification-window" },
     blur = true,
-    ignore_alpha = 0,
+    ignore_alpha = 0.05,
 })
 
 hl.layer_rule({

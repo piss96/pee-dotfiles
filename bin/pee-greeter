@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Minimalist greetd + ReGreet theme, wallpaper, and service manager for pee-dotfiles."""
+"""Liquid Glass greetd greeter manager (pee-liquid-greeter + ReGreet fallback) for pee-dotfiles."""
 
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import shlex
 import shutil
@@ -14,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
-from pee.paths import REPO_DIR
+from pee.paths import AVATAR_FILE, FACE_FILE, REPO_DIR
 from pee.settings import load_settings
 
 
@@ -26,31 +27,51 @@ def _hex_to_rgb_str(hex_color: str) -> str:
 
 
 def render_regreet_css(accent_hex: str) -> str:
-    """Render regreet.css from the repo template with the user's accent color applied."""
+    """Render regreet.css fallback theme with the user's accent color applied."""
     src = (REPO_DIR / "config" / "greetd" / "regreet.css").read_text(encoding="utf-8")
     accent = accent_hex if accent_hex.startswith("#") and len(accent_hex) == 7 else "#89b4fa"
     rgb = _hex_to_rgb_str(accent)
-    out = src.replace("#89b4fa", accent).replace("137, 180, 250", rgb)
-    return out
+    return src.replace("#89b4fa", accent).replace("137, 180, 250", rgb)
 
 
 def build_greeter_install_script(
     wallpaper_path: str | None = None,
     accent_hex: str = "#89b4fa",
+    glass_opacity: float = 0.30,
+    avatar_path: str | None = None,
+    default_user: str | None = None,
     enable_service: bool = False,
 ) -> str:
-    """Build a root shell script that installs/syncs greetd + ReGreet configs & wallpaper."""
+    """Build a root shell script that installs/syncs Liquid Glass Greeter configs, avatar & wallpaper."""
     g_dir = REPO_DIR / "config" / "greetd"
     rendered_css = render_regreet_css(accent_hex)
+    user = default_user or getpass.getuser()
+    greeter_json = json.dumps(
+        {
+            "accent_color": accent_hex,
+            "glass_opacity": round(max(0.14, min(0.82, float(glass_opacity))), 2),
+            "wallpaper": "/usr/share/backgrounds/pee-dotfiles/greeter.jpg",
+            "avatar": "/usr/share/backgrounds/pee-dotfiles/avatar.png",
+            "default_user": user,
+            "default_session": "Hyprland",
+        },
+        indent=2,
+    )
 
     lines = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
-        "mkdir -p /etc/greetd /usr/share/backgrounds/pee-dotfiles",
+        "mkdir -p /etc/greetd /usr/share/backgrounds/pee-dotfiles /var/cache/pee-greeter",
+        f"install -Dm755 {shlex.quote(str(REPO_DIR / 'bin' / 'pee-liquid-greeter'))} /usr/local/bin/pee-liquid-greeter",
         f"install -Dm644 {shlex.quote(str(g_dir / 'config.toml'))} /etc/greetd/config.toml",
         f"install -Dm644 {shlex.quote(str(g_dir / 'hyprland-greeter.lua'))} /etc/greetd/hyprland-greeter.lua",
         "rm -f /etc/greetd/hyprland-greeter.conf",
         f"install -Dm644 {shlex.quote(str(g_dir / 'regreet.toml'))} /etc/greetd/regreet.toml",
+        "cat <<'PEE_GREETER_JSON' > /etc/greetd/pee-greeter.json",
+        greeter_json,
+        "PEE_GREETER_JSON",
+        "chmod 644 /etc/greetd/pee-greeter.json",
+        "chown greeter:greeter /var/cache/pee-greeter 2>/dev/null || chmod 777 /var/cache/pee-greeter 2>/dev/null || true",
         "cat <<'PEE_REGREET_CSS' > /etc/greetd/regreet.css",
         rendered_css.rstrip("\n"),
         "PEE_REGREET_CSS",
@@ -64,6 +85,15 @@ def build_greeter_install_script(
             wp = str(fallback)
     if wp and Path(wp).is_file():
         lines.append(f"install -Dm644 {shlex.quote(str(Path(wp).resolve()))} /usr/share/backgrounds/pee-dotfiles/greeter.jpg")
+
+    av = avatar_path
+    if not av:
+        if AVATAR_FILE.is_file():
+            av = str(AVATAR_FILE)
+        elif FACE_FILE.is_file():
+            av = str(FACE_FILE)
+    if av and Path(av).is_file():
+        lines.append(f"install -Dm644 {shlex.quote(str(Path(av).resolve()))} /usr/share/backgrounds/pee-dotfiles/avatar.png")
 
     if enable_service:
         lines.extend(
@@ -98,8 +128,9 @@ def get_status() -> dict[str, object]:
         )
     return {
         "greetd_installed": bool(shutil.which("greetd")),
+        "liquid_greeter_installed": Path("/usr/local/bin/pee-liquid-greeter").is_file(),
         "regreet_installed": bool(shutil.which("regreet")),
-        "theme_installed": Path("/etc/greetd/regreet.css").is_file(),
+        "theme_installed": Path("/etc/greetd/pee-greeter.json").is_file(),
         "greetd_enabled": greetd_enabled,
         "wallpaper": "/usr/share/backgrounds/pee-dotfiles/greeter.jpg"
         if Path("/usr/share/backgrounds/pee-dotfiles/greeter.jpg").is_file()
@@ -108,10 +139,11 @@ def get_status() -> dict[str, object]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="pee-dotfiles minimalist greetd + ReGreet manager")
+    parser = argparse.ArgumentParser(description="pee-dotfiles Liquid Glass greetd manager")
     sub = parser.add_subparsers(dest="cmd")
     sub.add_parser("status", help="Show greeter installation and service status")
-    p_apply = sub.add_parser("apply", help="Sync minimalist ReGreet theme, accent color, and greeter wallpaper")
+    sub.add_parser("preview", help="Preview the Liquid Glass Greeter live on your desktop")
+    p_apply = sub.add_parser("apply", help="Sync Liquid Glass Greeter theme, opacity, accent, avatar & wallpaper")
     p_apply.add_argument("--enable", action="store_true", help="Also enable greetd.service and disable conflicting DMs")
     p_apply.add_argument("--wallpaper", default="", help="Optional explicit wallpaper path")
 
@@ -122,16 +154,31 @@ def main() -> int:
         print(json.dumps(get_status(), indent=2))
         return 0
 
+    if cmd == "preview":
+        settings = load_settings()
+        accent = str(settings.get("home", {}).get("accent_color", "#89b4fa"))
+        opacity = str(settings.get("wallpaper", {}).get("greeter_glass_opacity", 0.30))
+        greeter_bin = str(REPO_DIR / "bin" / "pee-liquid-greeter")
+        return subprocess.run([greeter_bin, "--preview", "--accent", accent, "--opacity", opacity]).returncode
+
     if cmd == "apply":
         settings = load_settings()
         accent = str(settings.get("home", {}).get("accent_color", "#89b4fa"))
+        opacity = float(settings.get("wallpaper", {}).get("greeter_glass_opacity", 0.30))
+        avatar = str(settings.get("home", {}).get("avatar_path", "") or "")
         wp = args.wallpaper or str(
             settings.get("wallpaper", {}).get("greeter")
             or settings.get("wallpaper", {}).get("desktop", {}).get("preview")
             or settings.get("wallpaper", {}).get("desktop", {}).get("source")
             or ""
         )
-        script = build_greeter_install_script(wallpaper_path=wp, accent_hex=accent, enable_service=bool(args.enable))
+        script = build_greeter_install_script(
+            wallpaper_path=wp,
+            accent_hex=accent,
+            glass_opacity=opacity,
+            avatar_path=avatar,
+            enable_service=bool(args.enable),
+        )
         return run_root_script(script)
 
     return 0

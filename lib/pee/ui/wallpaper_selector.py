@@ -41,17 +41,18 @@ window.wp-selector-window.background {{
 }}
 
 .wp-pill-bar {{
-    background-color: rgba(18, 20, 28, 0.90);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 16px;
-    padding: 7px 12px;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 14px 36px rgba(0, 0, 0, 0.50);
+    background-color: rgba(16, 20, 32, 0.56);
+    background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.04) 50%, rgba(255, 255, 255, 0.10) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.26);
+    border-radius: 9999px;
+    padding: 7px 14px;
+    box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.40), 0 16px 42px rgba(0, 0, 0, 0.48);
 }}
 
 .wp-pill-icon {{
     background-color: transparent;
-    color: rgba(235, 238, 245, 0.85);
-    border-radius: 9px;
+    color: rgba(240, 244, 255, 0.88);
+    border-radius: 9999px;
     border: 1.5px solid transparent;
     min-width: 32px;
     min-height: 32px;
@@ -60,22 +61,23 @@ window.wp-selector-window.background {{
 }}
 
 .wp-pill-icon:hover {{
-    background-color: rgba(255, 255, 255, 0.11);
+    background-color: rgba(255, 255, 255, 0.16);
     color: #ffffff;
 }}
 
 .wp-pill-icon-active {{
     border: 1.5px solid rgba({r}, {g}, {b}, 0.90);
-    background-color: rgba({r}, {g}, {b}, 0.20);
+    background-color: rgba({r}, {g}, {b}, 0.26);
     color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36);
 }}
 
 .wp-swatch {{
     min-width: 24px;
     min-height: 24px;
-    border-radius: 7px;
+    border-radius: 8px;
     padding: 0;
-    border: 2px solid rgba(255, 255, 255, 0.12);
+    border: 2px solid rgba(255, 255, 255, 0.22);
     transition: transform 120ms ease, border-color 120ms ease;
 }}
 
@@ -89,34 +91,37 @@ window.wp-selector-window.background {{
 }}
 
 .wp-search-pill {{
-    background-color: rgba(18, 20, 28, 0.92);
-    border: 1px solid rgba({r}, {g}, {b}, 0.55);
-    border-radius: 13px;
-    color: #f0f2f7;
-    padding: 7px 14px;
+    background-color: rgba(16, 20, 32, 0.64);
+    background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.03) 60%);
+    border: 1px solid rgba({r}, {g}, {b}, 0.65);
+    border-radius: 9999px;
+    color: #ffffff;
+    padding: 7px 16px;
     min-width: 300px;
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 14px 34px rgba(0, 0, 0, 0.45);
 }}
 
 .wp-caption-pill {{
-    background-color: rgba(18, 20, 28, 0.88);
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    border-radius: 14px;
-    color: #eaeef7;
-    padding: 6px 16px;
+    background-color: rgba(16, 20, 32, 0.56);
+    background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.03) 55%, rgba(255, 255, 255, 0.09) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-radius: 9999px;
+    color: #f4f7fe;
+    padding: 6px 18px;
     font-size: 12.5px;
     font-weight: 500;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 12px 32px rgba(0, 0, 0, 0.45);
+    box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.36), 0 14px 36px rgba(0, 0, 0, 0.45);
 }}
 
 .wp-target-btn {{
-    background-color: rgba({r}, {g}, {b}, 0.20);
+    background-color: rgba({r}, {g}, {b}, 0.24);
     color: #ffffff;
-    border-radius: 9px;
-    padding: 3px 11px;
+    border-radius: 9999px;
+    padding: 3px 12px;
     font-size: 11.5px;
     font-weight: 700;
-    border: 1px solid rgba({r}, {g}, {b}, 0.45);
+    border: 1px solid rgba({r}, {g}, {b}, 0.55);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
 }}
 
 .wp-target-btn:hover {{

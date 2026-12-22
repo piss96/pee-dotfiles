@@ -1,0 +1,992 @@
+#!/usr/bin/env python3
+"""pee-liquid-greeter — Standalone Liquid Glass GTK4 + gtk4-layer-shell Greeter for greetd.
+
+Design:
+  - True translucent Liquid Glass over live Hyprland 3-pass Kawase compositor blur
+  - Zero clutter in the center: giant light clock, date, circular glowing avatar, single
+    auto-focused Liquid Glass password capsule (just type password + Enter!)
+  - User and Session selectors stay quietly tucked in the bottom-left corner at low opacity
+    and smoothly brighten into crisp Liquid Glass on hover — pre-selecting your user & Hyprland
+  - Power actions (Suspend / Reboot / Power Off) sit in the bottom-right corner
+  - Speaks official greetd-ipc(7) directly over GREETD_SOCK; also supports `--preview` mode!
+"""
+
+from __future__ import annotations
+
+import argparse
+import configparser
+import ctypes
+import datetime as dt
+import json
+import os
+import pwd
+import shlex
+import socket
+import struct
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+CONFIG_PATH = Path("/etc/greetd/pee-greeter.json")
+STATE_PATH = Path("/var/cache/pee-greeter/state.json")
+DEFAULT_WALLPAPER = Path("/usr/share/backgrounds/pee-dotfiles/greeter.jpg")
+DEFAULT_AVATAR = Path("/usr/share/backgrounds/pee-dotfiles/avatar.png")
+
+_LAYER_SHELL_LIBS = (
+    "/usr/lib/libgtk4-layer-shell.so.0",
+    "/usr/lib/libgtk4-layer-shell.so",
+    "/usr/lib64/libgtk4-layer-shell.so.0",
+    "/usr/lib64/libgtk4-layer-shell.so",
+)
+
+
+def _ensure_layer_shell_preloaded() -> None:
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        return
+    if os.environ.get("PEE_LS_PRELOADED") == "1":
+        return
+    existing = os.environ.get("LD_PRELOAD", "")
+    if "libgtk4-layer-shell" in existing:
+        os.environ["PEE_LS_PRELOADED"] = "1"
+        return
+    for lib_path in _LAYER_SHELL_LIBS:
+        if Path(lib_path).exists():
+            env = os.environ.copy()
+            env["LD_PRELOAD"] = f"{lib_path}:{existing}" if existing else lib_path
+            env["PEE_LS_PRELOADED"] = "1"
+            try:
+                os.execvpe(sys.executable, [sys.executable, *sys.argv], env)
+            except OSError:
+                return
+            return
+
+
+def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
+    h = str(hex_color or "#89b4fa").strip().lstrip("#")
+    if len(h) != 6:
+        h = "89b4fa"
+    try:
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    except ValueError:
+        return 137, 180, 250
+
+
+def load_greeter_config() -> dict[str, Any]:
+    cfg: dict[str, Any] = {
+        "accent_color": "#89b4fa",
+        "glass_opacity": 0.30,
+        "wallpaper": str(DEFAULT_WALLPAPER),
+        "avatar": str(DEFAULT_AVATAR),
+        "default_user": "",
+        "default_session": "Hyprland",
+    }
+    if CONFIG_PATH.is_file():
+        try:
+            loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cfg.update(loaded)
+        except Exception:
+            pass
+    return cfg
+
+
+def load_saved_state() -> dict[str, str]:
+    if STATE_PATH.is_file():
+        try:
+            data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {str(k): str(v) for k, v in data.items()}
+        except Exception:
+            pass
+    return {}
+
+
+def save_state(username: str, session_name: str) -> None:
+    try:
+        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        STATE_PATH.write_text(
+            json.dumps({"user": username, "session": session_name}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def discover_users() -> list[dict[str, str]]:
+    """List regular human login accounts (UID 1000..60000 with interactive login shell)."""
+    users: list[dict[str, str]] = []
+    invalid_shells = ("nologin", "false", "sync", "halt", "shutdown")
+    for entry in sorted(pwd.getpwall(), key=lambda e: e.pw_uid):
+        if not (1000 <= entry.pw_uid < 60000):
+            continue
+        if entry.pw_name in ("nobody", "greeter"):
+            continue
+        if any(entry.pw_shell.endswith(bad) for bad in invalid_shells):
+            continue
+        display = entry.pw_gecos.split(",")[0].strip() or entry.pw_name
+        users.append({"username": entry.pw_name, "display": display, "home": entry.pw_dir})
+    if not users:
+        fallback_user = os.environ.get("USER") or "user"
+        users.append({"username": fallback_user, "display": fallback_user, "home": ""})
+    return users
+
+
+def discover_sessions() -> list[dict[str, Any]]:
+    """Scan /usr/share/wayland-sessions and /usr/share/xsessions for login sessions."""
+    sessions: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    scan_dirs = [
+        (Path("/usr/share/wayland-sessions"), "wayland"),
+        (Path("/usr/local/share/wayland-sessions"), "wayland"),
+        (Path("/usr/share/xsessions"), "x11"),
+    ]
+    for directory, stype in scan_dirs:
+        if not directory.is_dir():
+            continue
+        for f in sorted(directory.glob("*.desktop")):
+            cp = configparser.ConfigParser(interpolation=None)
+            try:
+                cp.read(f, encoding="utf-8")
+            except Exception:
+                continue
+            if "Desktop Entry" not in cp:
+                continue
+            sec = cp["Desktop Entry"]
+            if sec.get("Hidden", "false").lower() == "true" or sec.get("NoDisplay", "false").lower() == "true":
+                continue
+            name = sec.get("Name", "").strip()
+            exec_raw = sec.get("Exec", "").strip()
+            if not name or not exec_raw or name.lower() in seen:
+                continue
+            seen.add(name.lower())
+            desktop_names = sec.get("DesktopNames", "").strip() or name
+            sessions.append(
+                {
+                    "name": name,
+                    "exec": shlex.split(exec_raw),
+                    "type": stype,
+                    "desktop_names": desktop_names,
+                }
+            )
+
+    if not sessions:
+        sessions.append(
+            {
+                "name": "Hyprland",
+                "exec": ["Hyprland"],
+                "type": "wayland",
+                "desktop_names": "Hyprland",
+            }
+        )
+
+    # Sort Hyprland first, then Wayland sessions, then X11 sessions
+    sessions.sort(key=lambda s: (0 if "hyprland" in s["name"].lower() else (1 if s["type"] == "wayland" else 2), s["name"].lower()))
+    return sessions
+
+
+def read_battery_badge() -> str:
+    ps = Path("/sys/class/power_supply")
+    if not ps.is_dir():
+        return ""
+    for dev in sorted(ps.iterdir()):
+        if not dev.name.startswith("BAT"):
+            continue
+        try:
+            cap = (dev / "capacity").read_text(encoding="utf-8").strip()
+            st = (dev / "status").read_text(encoding="utf-8").strip()
+            icon = "⚡" if st == "Charging" else "🔋"
+            return f"{icon} {cap}%"
+        except OSError:
+            continue
+    return ""
+
+
+class GreetdClient:
+    """Exact official greetd-ipc(7) JSON-over-UNIX-socket client (native 32-bit length prefix)."""
+
+    def __init__(self, sock_path: str | None = None) -> None:
+        self.sock_path = sock_path or os.environ.get("GREETD_SOCK", "")
+
+    def _recv_exact(self, conn: socket.socket, n: int) -> bytes:
+        chunks = bytearray()
+        while len(chunks) < n:
+            part = conn.recv(n - len(chunks))
+            if not part:
+                raise ConnectionError("greetd socket closed unexpectedly")
+            chunks.extend(part)
+        return bytes(chunks)
+
+    def _transact(self, conn: socket.socket, payload: dict[str, Any]) -> dict[str, Any]:
+        raw = json.dumps(payload).encode("utf-8")
+        conn.sendall(struct.pack("=I", len(raw)) + raw)
+        hdr = self._recv_exact(conn, 4)
+        (resp_len,) = struct.unpack("=I", hdr)
+        body = self._recv_exact(conn, resp_len)
+        return json.loads(body.decode("utf-8"))
+
+    def authenticate_and_start(self, username: str, password: str, session: dict[str, Any]) -> tuple[bool, str]:
+        """Run full create_session -> auth_message loop -> start_session against GREETD_SOCK."""
+        if not self.sock_path or not Path(self.sock_path).exists():
+            return False, "GREETD_SOCK not connected"
+
+        cmd = list(session.get("exec") or ["Hyprland"])
+        stype = str(session.get("type", "wayland"))
+        desktop = str(session.get("desktop_names", "Hyprland"))
+        env = [
+            f"XDG_SESSION_TYPE={stype}",
+            f"XDG_CURRENT_DESKTOP={desktop}",
+            f"XDG_SESSION_DESKTOP={desktop.split(';')[0]}",
+        ]
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(15.0)
+            conn.connect(self.sock_path)
+
+            resp = self._transact(conn, {"type": "create_session", "username": username})
+            pw_sent = False
+            for _ in range(10):
+                rtype = resp.get("type")
+                if rtype == "success":
+                    start_resp = self._transact(conn, {"type": "start_session", "cmd": cmd, "env": env})
+                    if start_resp.get("type") == "success":
+                        return True, "ok"
+                    return False, str(start_resp.get("description") or "Failed to start session")
+
+                if rtype == "auth_message":
+                    mtype = resp.get("auth_message_type", "")
+                    if mtype in ("secret", "visible"):
+                        if pw_sent:
+                            self._transact(conn, {"type": "cancel_session"})
+                            return False, str(resp.get("auth_message") or "Authentication failed")
+                        pw_sent = True
+                        resp = self._transact(conn, {"type": "post_auth_message_response", "response": password})
+                    else:
+                        # Informative / error PAM message: acknowledge cleanly
+                        resp = self._transact(conn, {"type": "post_auth_message_response"})
+                    continue
+
+                if rtype == "error":
+                    desc = str(resp.get("description") or "Incorrect password")
+                    try:
+                        self._transact(conn, {"type": "cancel_session"})
+                    except Exception:
+                        pass
+                    return False, desc
+
+                break
+
+            try:
+                self._transact(conn, {"type": "cancel_session"})
+            except Exception:
+                pass
+            return False, "Authentication failed"
+
+
+def build_greeter_css(accent_hex: str = "#89b4fa", glass_opacity: float = 0.30, preview_mode: bool = False) -> str:
+    """Generate refractive Liquid Glass CSS for every greeter surface, pill, input, and popover."""
+    r, g, b = _hex_to_rgb(accent_hex)
+    accent = f"#{r:02x}{g:02x}{b:02x}"
+    op = max(0.14, min(0.82, float(glass_opacity)))
+    dark_op = max(0.18, min(0.72, op * 0.78))
+    corner_op = max(0.12, min(0.55, op * 0.62))
+    rim_alpha = min(0.46, 0.24 + op * 0.30)
+    top_spec = min(0.55, 0.32 + op * 0.35)
+
+    win_bg = "rgba(8, 10, 16, 0.16)" if not preview_mode else "rgba(8, 10, 16, 0.28)"
+
+    return f"""
+window.pee-greeter-window,
+window.pee-greeter-window.background {{
+    background-color: {win_bg};
+    background-image: radial-gradient(ellipse at 50% 35%, rgba({r}, {g}, {b}, 0.10) 0%, rgba(5, 7, 12, 0.28) 72%);
+    color: #f4f7fe;
+    font-family: "Inter", "JetBrainsMono Nerd Font", sans-serif;
+}}
+
+/* ── Hero Clock & Date Floating Directly Over Blurred Wallpaper ───────────── */
+.lg-clock {{
+    font-size: 92px;
+    font-weight: 200;
+    letter-spacing: -2.5px;
+    color: rgba(255, 255, 255, 0.96);
+    text-shadow: 0 10px 38px rgba(0, 0, 0, 0.42);
+}}
+
+.lg-date {{
+    font-size: 18px;
+    font-weight: 500;
+    letter-spacing: 0.4px;
+    color: rgba(235, 241, 255, 0.84);
+    text-shadow: 0 4px 18px rgba(0, 0, 0, 0.38);
+}}
+
+/* ── Luminous Refractive Liquid Glass Avatar Ring ─────────────────────────── */
+.lg-avatar-frame {{
+    border-radius: 9999px;
+    padding: 4px;
+    background-color: rgba(255, 255, 255, {min(0.24, op * 0.48):.2f});
+    background-image: linear-gradient(145deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.06) 52%, rgba({r}, {g}, {b}, 0.36) 100%);
+    border: 1px solid rgba(255, 255, 255, {rim_alpha:.2f});
+    box-shadow: inset 0 1px 1px rgba(255, 255, 255, {top_spec:.2f}), 0 14px 38px rgba(0, 0, 0, 0.40), 0 0 28px rgba({r}, {g}, {b}, 0.22);
+}}
+
+.lg-avatar-img {{
+    border-radius: 9999px;
+}}
+
+.lg-avatar-monogram {{
+    min-width: 86px;
+    min-height: 86px;
+    border-radius: 9999px;
+    background-color: rgba(16, 20, 32, {min(0.68, dark_op + 0.18):.2f});
+    background-image: linear-gradient(155deg, rgba({r}, {g}, {b}, 0.35), rgba(255, 255, 255, 0.06));
+    color: #ffffff;
+    font-size: 32px;
+    font-weight: 600;
+}}
+
+.lg-username {{
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    color: rgba(255, 255, 255, 0.96);
+    text-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}}
+
+/* ── Center Liquid Glass Password Capsule (No user/session clutter!) ──────── */
+.lg-password-pill {{
+    min-width: 328px;
+    border-radius: 9999px;
+    padding: 5px 6px 5px 18px;
+    background-color: rgba(20, 24, 36, {dark_op:.2f});
+    background-image: linear-gradient(
+        160deg,
+        rgba(255, 255, 255, {min(0.28, op * 0.65):.2f}) 0%,
+        rgba(255, 255, 255, {min(0.08, op * 0.20):.2f}) 48%,
+        rgba(255, 255, 255, {min(0.14, op * 0.34):.2f}) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, {rim_alpha:.2f});
+    box-shadow:
+        inset 0 1.5px 0 rgba(255, 255, 255, {top_spec:.2f}),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.09),
+        0 18px 46px rgba(0, 0, 0, 0.42);
+    transition: all 180ms ease;
+}}
+
+.lg-password-pill:focus-within {{
+    border-color: rgba({r}, {g}, {b}, 0.85);
+    box-shadow:
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.55),
+        0 0 0 3px rgba({r}, {g}, {b}, 0.22),
+        0 20px 52px rgba(0, 0, 0, 0.48);
+}}
+
+.lg-password-pill-error {{
+    border-color: rgba(243, 139, 168, 0.90);
+    box-shadow:
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.45),
+        0 0 0 3px rgba(243, 139, 168, 0.28),
+        0 18px 46px rgba(0, 0, 0, 0.48);
+}}
+
+.lg-password-entry {{
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    color: #ffffff;
+    font-size: 14.5px;
+    caret-color: {accent};
+    min-height: 36px;
+}}
+
+.lg-password-entry:focus {{
+    outline: none;
+    box-shadow: none;
+}}
+
+.lg-submit-btn {{
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 9999px;
+    padding: 0;
+    background-color: rgba({r}, {g}, {b}, 0.78);
+    background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0.0) 55%);
+    color: #0d1018;
+    border: 1px solid rgba(255, 255, 255, 0.38);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.50), 0 4px 14px rgba({r}, {g}, {b}, 0.36);
+    transition: all 150ms ease;
+}}
+
+.lg-submit-btn:hover {{
+    background-color: {accent};
+    transform: scale(1.06);
+}}
+
+.lg-status-pill {{
+    border-radius: 9999px;
+    padding: 5px 14px;
+    font-size: 12.5px;
+    font-weight: 600;
+    background-color: rgba(20, 22, 32, 0.46);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: rgba(235, 240, 255, 0.90);
+}}
+
+.lg-status-error {{
+    background-color: rgba(243, 139, 168, 0.24);
+    border-color: rgba(243, 139, 168, 0.55);
+    color: #ffd5e0;
+}}
+
+/* ── Corner Liquid Glass Pills (Subtle Low Opacity -> Crisp on Hover!) ─────── */
+.lg-corner-pill {{
+    border-radius: 9999px;
+    padding: 6px 13px;
+    background-color: rgba(18, 22, 34, {corner_op:.2f});
+    background-image: linear-gradient(
+        155deg,
+        rgba(255, 255, 255, {min(0.20, op * 0.48):.2f}) 0%,
+        rgba(255, 255, 255, 0.03) 55%,
+        rgba(255, 255, 255, 0.09) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, {min(0.32, rim_alpha * 0.78):.2f});
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, {min(0.42, top_spec * 0.80):.2f}), 0 10px 28px rgba(0, 0, 0, 0.32);
+    color: rgba(240, 244, 255, 0.82);
+    font-size: 12.5px;
+    font-weight: 500;
+    opacity: 0.66;
+    transition: all 180ms ease;
+}}
+
+.lg-corner-pill:hover {{
+    opacity: 1.0;
+    background-color: rgba(24, 28, 44, {min(0.68, dark_op + 0.16):.2f});
+    border-color: rgba(255, 255, 255, 0.38);
+    color: #ffffff;
+}}
+
+.lg-corner-dock {{
+    border-radius: 9999px;
+    padding: 4px 6px;
+    background-color: rgba(18, 22, 34, {corner_op:.2f});
+    background-image: linear-gradient(
+        155deg,
+        rgba(255, 255, 255, {min(0.20, op * 0.48):.2f}) 0%,
+        rgba(255, 255, 255, 0.03) 55%,
+        rgba(255, 255, 255, 0.09) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, {min(0.32, rim_alpha * 0.78):.2f});
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, {min(0.42, top_spec * 0.80):.2f}), 0 10px 28px rgba(0, 0, 0, 0.32);
+    opacity: 0.66;
+    transition: all 180ms ease;
+}}
+
+.lg-corner-dock:hover {{
+    opacity: 1.0;
+    border-color: rgba(255, 255, 255, 0.38);
+}}
+
+.lg-power-btn {{
+    min-width: 34px;
+    min-height: 34px;
+    border-radius: 9999px;
+    padding: 0;
+    background-color: transparent;
+    border: 1px solid transparent;
+    color: rgba(240, 244, 255, 0.88);
+    transition: all 150ms ease;
+}}
+
+.lg-power-btn:hover {{
+    background-color: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+}}
+
+.lg-power-btn-danger:hover {{
+    background-color: rgba(243, 139, 168, 0.28);
+    border-color: rgba(243, 139, 168, 0.65);
+    color: #ffd5e0;
+}}
+
+.lg-caps-pill {{
+    border-radius: 9999px;
+    padding: 4px 12px;
+    background-color: rgba(249, 226, 175, 0.22);
+    border: 1px solid rgba(249, 226, 175, 0.55);
+    color: #f9e2af;
+    font-size: 11.5px;
+    font-weight: 700;
+}}
+
+/* ── Liquid Glass Popover Menus (Corner User & Session Switchers) ─────────── */
+popover > contents {{
+    background-color: rgba(16, 20, 32, {min(0.84, dark_op + 0.34):.2f});
+    background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.03) 60%);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-radius: 18px;
+    padding: 8px;
+    color: #f4f7fe;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 18px 46px rgba(0, 0, 0, 0.52);
+}}
+
+.lg-pop-item {{
+    border-radius: 12px;
+    padding: 8px 12px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    color: rgba(235, 240, 255, 0.90);
+    transition: all 140ms ease;
+}}
+
+.lg-pop-item:hover {{
+    background-color: rgba(255, 255, 255, 0.13);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}}
+
+.lg-pop-item-active {{
+    background-color: rgba({r}, {g}, {b}, 0.24);
+    border-color: rgba({r}, {g}, {b}, 0.55);
+    color: #ffffff;
+    font-weight: 700;
+}}
+"""
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="pee-dotfiles Liquid Glass Greeter for greetd")
+    parser.add_argument("--preview", action="store_true", help="Launch live interactive preview mode on the desktop")
+    parser.add_argument("--opacity", type=float, default=None, help="Override liquid glass opacity (0.14..0.82)")
+    parser.add_argument("--accent", default=None, help="Override accent hex color")
+    args = parser.parse_args()
+
+    _ensure_layer_shell_preloaded()
+
+    # Preload libgtk4-layer-shell with RTLD_GLOBAL before importing gi
+    for lib_name in ("libgtk4-layer-shell.so.0", "libgtk4-layer-shell.so", *_LAYER_SHELL_LIBS):
+        try:
+            ctypes.CDLL(lib_name, mode=ctypes.RTLD_GLOBAL)
+            break
+        except OSError:
+            continue
+
+    import gi  # type: ignore
+
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gdk, GLib, Gtk  # type: ignore
+
+    Gtk4LayerShell: Any = None
+    try:
+        gi.require_version("Gtk4LayerShell", "1.0")
+        from gi.repository import Gtk4LayerShell as _LS  # type: ignore
+
+        Gtk4LayerShell = _LS
+    except Exception:
+        Gtk4LayerShell = None
+
+    cfg = load_greeter_config()
+    saved = load_saved_state()
+    users = discover_users()
+    sessions = discover_sessions()
+
+    accent = str(args.accent or cfg.get("accent_color") or "#89b4fa")
+    glass_opacity = float(args.opacity if args.opacity is not None else cfg.get("glass_opacity", 0.30))
+    preview_mode = bool(args.preview or not os.environ.get("GREETD_SOCK"))
+
+    # Pre-select remembered or default user automatically — ZERO selection needed!
+    preferred_user = saved.get("user") or str(cfg.get("default_user") or "")
+    selected_user = next((u for u in users if u["username"] == preferred_user), users[0])
+
+    # Pre-select remembered or Hyprland session automatically — ZERO selection needed!
+    preferred_session = saved.get("session") or str(cfg.get("default_session") or "Hyprland")
+    selected_session = next(
+        (s for s in sessions if s["name"].lower() == preferred_session.lower()),
+        sessions[0],
+    )
+
+    greetd = GreetdClient()
+
+    class LiquidGreeterApp(Gtk.Application):
+        def __init__(self) -> None:
+            super().__init__(application_id="dev.piss96.pee.Greeter")
+            self.cur_user = selected_user
+            self.cur_session = selected_session
+            self.auth_busy = False
+
+        def do_activate(self) -> None:
+            existing = self.get_active_window()
+            if existing is not None:
+                existing.present()
+                return
+
+            win = Gtk.ApplicationWindow(application=self, title="pee-liquid-greeter")
+            win.add_css_class("pee-greeter-window")
+            win.set_decorated(False)
+
+            prov = Gtk.CssProvider()
+            css_str = build_greeter_css(accent, glass_opacity, preview_mode=preview_mode)
+            if hasattr(prov, "load_from_string"):
+                prov.load_from_string(css_str)
+            else:
+                prov.load_from_data(css_str.encode("utf-8"))
+            Gtk.StyleContext.add_provider_for_display(win.get_display(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+            use_ls = False
+            if Gtk4LayerShell is not None:
+                try:
+                    use_ls = bool(Gtk4LayerShell.is_supported())
+                except Exception:
+                    use_ls = False
+
+            if use_ls and Gtk4LayerShell is not None:
+                Gtk4LayerShell.init_for_window(win)
+                Gtk4LayerShell.set_layer(win, Gtk4LayerShell.Layer.OVERLAY)
+                Gtk4LayerShell.set_namespace(win, "pee-greeter")
+                Gtk4LayerShell.set_keyboard_mode(win, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
+                for edge in (
+                    Gtk4LayerShell.Edge.TOP,
+                    Gtk4LayerShell.Edge.BOTTOM,
+                    Gtk4LayerShell.Edge.LEFT,
+                    Gtk4LayerShell.Edge.RIGHT,
+                ):
+                    Gtk4LayerShell.set_anchor(win, edge, True)
+                Gtk4LayerShell.set_exclusive_zone(win, -1)
+            else:
+                win.fullscreen()
+
+            # Root overlay: clean edge-anchored layout (Center login + Corner pills!)
+            root = Gtk.Overlay()
+            root.set_hexpand(True)
+            root.set_vexpand(True)
+
+            # In preview mode (or if no wallpaper daemon is behind us), render subtle backdrop
+            canvas = Gtk.Box()
+            canvas.set_hexpand(True)
+            canvas.set_vexpand(True)
+            root.set_child(canvas)
+
+            # ── TOP-LEFT (Preview badge only in --preview mode) ───────────────
+            if preview_mode:
+                preview_pill = Gtk.Button(label="✦ Liquid Glass Greeter Preview  •  Esc to close")
+                preview_pill.add_css_class("lg-corner-pill")
+                preview_pill.set_halign(Gtk.Align.START)
+                preview_pill.set_valign(Gtk.Align.START)
+                preview_pill.set_margin_top(24)
+                preview_pill.set_margin_start(28)
+                preview_pill.connect("clicked", lambda *_: win.close())
+                root.add_overlay(preview_pill)
+
+            # ── TOP-RIGHT CORNER (Subtle Battery + Host + Caps Lock warning) ──
+            top_right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            top_right.set_halign(Gtk.Align.END)
+            top_right.set_valign(Gtk.Align.START)
+            top_right.set_margin_top(24)
+            top_right.set_margin_end(28)
+
+            caps_lbl = Gtk.Label(label="CAPS LOCK ON")
+            caps_lbl.add_css_class("lg-caps-pill")
+            caps_lbl.set_visible(False)
+            top_right.append(caps_lbl)
+
+            status_parts = [socket.gethostname()]
+            bat_str = read_battery_badge()
+            if bat_str:
+                status_parts.append(bat_str)
+            sys_pill = Gtk.Label(label="   •   ".join(status_parts))
+            sys_pill.add_css_class("lg-corner-pill")
+            top_right.append(sys_pill)
+            root.add_overlay(top_right)
+
+            # ── CENTER: Serene Clock + Date + Avatar + Single Password Capsule ─
+            center_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+            center_col.set_halign(Gtk.Align.CENTER)
+            center_col.set_valign(Gtk.Align.CENTER)
+
+            clock_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            clock_box.set_halign(Gtk.Align.CENTER)
+            clock_box.set_margin_bottom(22)
+
+            clock_lbl = Gtk.Label(label=dt.datetime.now().strftime("%H:%M"))
+            clock_lbl.add_css_class("lg-clock")
+            date_lbl = Gtk.Label(label=dt.datetime.now().strftime("%A, %B %d"))
+            date_lbl.add_css_class("lg-date")
+            clock_box.append(clock_lbl)
+            clock_box.append(date_lbl)
+            center_col.append(clock_box)
+
+            def tick_clock() -> bool:
+                now = dt.datetime.now()
+                clock_lbl.set_label(now.strftime("%H:%M"))
+                date_lbl.set_label(now.strftime("%A, %B %d"))
+                return True
+
+            GLib.timeout_add_seconds(1, tick_clock)
+
+            # Avatar inside refractive Liquid Glass halo
+            avatar_frame = Gtk.Box()
+            avatar_frame.add_css_class("lg-avatar-frame")
+            avatar_frame.set_halign(Gtk.Align.CENTER)
+
+            avatar_path = Path(str(cfg.get("avatar") or DEFAULT_AVATAR))
+            if not avatar_path.is_file() and preview_mode:
+                local_av = Path.home() / ".config" / "pee-dotfiles" / "avatar.png"
+                if local_av.is_file():
+                    avatar_path = local_av
+
+            avatar_holder = Gtk.Box()
+            avatar_holder.set_halign(Gtk.Align.CENTER)
+
+            def render_avatar() -> None:
+                while (ch := avatar_holder.get_first_child()) is not None:
+                    avatar_holder.remove(ch)
+                if avatar_path.is_file():
+                    pic = Gtk.Picture.new_for_filename(str(avatar_path))
+                    pic.set_size_request(88, 88)
+                    pic.set_content_fit(Gtk.ContentFit.COVER)
+                    pic.add_css_class("lg-avatar-img")
+                    avatar_holder.append(pic)
+                else:
+                    initials = (self.cur_user["display"][:1] or "U").upper()
+                    mono = Gtk.Label(label=initials)
+                    mono.add_css_class("lg-avatar-monogram")
+                    avatar_holder.append(mono)
+
+            render_avatar()
+            avatar_frame.append(avatar_holder)
+            center_col.append(avatar_frame)
+
+            user_lbl = Gtk.Label(label=self.cur_user["display"])
+            user_lbl.add_css_class("lg-username")
+            center_col.append(user_lbl)
+
+            # Single auto-focused Liquid Glass Password Capsule
+            pw_pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            pw_pill.add_css_class("lg-password-pill")
+            pw_pill.set_halign(Gtk.Align.CENTER)
+            pw_pill.set_margin_top(4)
+
+            pw_entry = Gtk.Entry(placeholder_text="Enter password...")
+            pw_entry.set_visibility(False)
+            pw_entry.set_invisible_char("●")
+            pw_entry.set_hexpand(True)
+            pw_entry.add_css_class("lg-password-entry")
+
+            submit_btn = Gtk.Button(icon_name="go-next-symbolic", tooltip_text="Sign In")
+            submit_btn.add_css_class("lg-submit-btn")
+            submit_btn.set_valign(Gtk.Align.CENTER)
+
+            pw_pill.append(pw_entry)
+            pw_pill.append(submit_btn)
+            center_col.append(pw_pill)
+
+            status_lbl = Gtk.Label(label="")
+            status_lbl.add_css_class("lg-status-pill")
+            status_lbl.set_halign(Gtk.Align.CENTER)
+            status_lbl.set_visible(False)
+            center_col.append(status_lbl)
+
+            root.add_overlay(center_col)
+
+            # ── BOTTOM-LEFT CORNER: Subtle Liquid Glass User & Session Pills ──
+            bottom_left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            bottom_left.set_halign(Gtk.Align.START)
+            bottom_left.set_valign(Gtk.Align.END)
+            bottom_left.set_margin_bottom(24)
+            bottom_left.set_margin_start(28)
+
+            user_btn = Gtk.MenuButton()
+            user_btn.add_css_class("lg-corner-pill")
+            user_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+            user_btn_box.append(Gtk.Image.new_from_icon_name("avatar-default-symbolic"))
+            user_btn_lbl = Gtk.Label(label=self.cur_user["username"])
+            user_btn_box.append(user_btn_lbl)
+            user_btn.set_child(user_btn_box)
+
+            user_pop = Gtk.Popover()
+            user_pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+
+            def rebuild_user_popover() -> None:
+                while (ch := user_pop_box.get_first_child()) is not None:
+                    user_pop_box.remove(ch)
+                for u in users:
+                    b = Gtk.Button()
+                    b.add_css_class("lg-pop-item")
+                    if u["username"] == self.cur_user["username"]:
+                        b.add_css_class("lg-pop-item-active")
+                    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    row.append(Gtk.Image.new_from_icon_name("avatar-default-symbolic"))
+                    row.append(Gtk.Label(label=f"{u['display']} ({u['username']})" if u["display"] != u["username"] else u["username"], xalign=0))
+                    b.set_child(row)
+
+                    def pick_u(_btn: Gtk.Button, chosen: dict[str, str] = u) -> None:
+                        self.cur_user = chosen
+                        user_lbl.set_label(chosen["display"])
+                        user_btn_lbl.set_label(chosen["username"])
+                        render_avatar()
+                        rebuild_user_popover()
+                        user_pop.popdown()
+                        pw_entry.grab_focus()
+
+                    b.connect("clicked", pick_u)
+                    user_pop_box.append(b)
+
+            rebuild_user_popover()
+            user_pop.set_child(user_pop_box)
+            user_btn.set_popover(user_pop)
+            bottom_left.append(user_btn)
+
+            sess_btn = Gtk.MenuButton()
+            sess_btn.add_css_class("lg-corner-pill")
+            sess_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+            sess_btn_box.append(Gtk.Image.new_from_icon_name("preferences-desktop-display-symbolic"))
+            sess_btn_lbl = Gtk.Label(label=self.cur_session["name"])
+            sess_btn_box.append(sess_btn_lbl)
+            sess_btn.set_child(sess_btn_box)
+
+            sess_pop = Gtk.Popover()
+            sess_pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+
+            def rebuild_session_popover() -> None:
+                while (ch := sess_pop_box.get_first_child()) is not None:
+                    sess_pop_box.remove(ch)
+                for s in sessions:
+                    b = Gtk.Button()
+                    b.add_css_class("lg-pop-item")
+                    if s["name"] == self.cur_session["name"]:
+                        b.add_css_class("lg-pop-item-active")
+                    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    row.append(Gtk.Label(label=s["name"], xalign=0))
+                    tag = Gtk.Label(label=s["type"].upper())
+                    tag.add_css_class("dim-label")
+                    row.append(tag)
+                    b.set_child(row)
+
+                    def pick_s(_btn: Gtk.Button, chosen: dict[str, Any] = s) -> None:
+                        self.cur_session = chosen
+                        sess_btn_lbl.set_label(chosen["name"])
+                        rebuild_session_popover()
+                        sess_pop.popdown()
+                        pw_entry.grab_focus()
+
+                    b.connect("clicked", pick_s)
+                    sess_pop_box.append(b)
+
+            rebuild_session_popover()
+            sess_pop.set_child(sess_pop_box)
+            sess_btn.set_popover(sess_pop)
+            bottom_left.append(sess_btn)
+
+            root.add_overlay(bottom_left)
+
+            # ── BOTTOM-RIGHT CORNER: Subtle Liquid Glass Power Capsule ────────
+            power_dock = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            power_dock.add_css_class("lg-corner-dock")
+            power_dock.set_halign(Gtk.Align.END)
+            power_dock.set_valign(Gtk.Align.END)
+            power_dock.set_margin_bottom(24)
+            power_dock.set_margin_end(28)
+
+            for tip, icon, cmd, is_danger in (
+                ("Suspend", "weather-clear-night-symbolic", ["systemctl", "suspend"], False),
+                ("Reboot", "system-reboot-symbolic", ["systemctl", "reboot"], False),
+                ("Power Off", "system-shutdown-symbolic", ["systemctl", "poweroff"], True),
+            ):
+                pbtn = Gtk.Button(icon_name=icon, tooltip_text=tip)
+                pbtn.add_css_class("lg-power-btn")
+                if is_danger:
+                    pbtn.add_css_class("lg-power-btn-danger")
+                if preview_mode:
+                    pbtn.connect("clicked", lambda _b, t=tip: (status_lbl.set_label(f"Preview mode: {t} disabled"), status_lbl.remove_css_class("lg-status-error"), status_lbl.set_visible(True)))
+                else:
+                    pbtn.connect("clicked", lambda _b, c=cmd: subprocess.Popen(c))
+                power_dock.append(pbtn)
+
+            root.add_overlay(power_dock)
+
+            # ── Auth Flow ─────────────────────────────────────────────────────
+            def set_status(msg: str, is_error: bool = False) -> None:
+                if not msg:
+                    status_lbl.set_visible(False)
+                    pw_pill.remove_css_class("lg-password-pill-error")
+                    return
+                status_lbl.set_label(msg)
+                status_lbl.set_visible(True)
+                if is_error:
+                    status_lbl.add_css_class("lg-status-error")
+                    pw_pill.add_css_class("lg-password-pill-error")
+                else:
+                    status_lbl.remove_css_class("lg-status-error")
+                    pw_pill.remove_css_class("lg-password-pill-error")
+
+            def attempt_login(*_args: Any) -> None:
+                if self.auth_busy:
+                    return
+                pw = pw_entry.get_text()
+                if preview_mode:
+                    set_status(f"Preview sign-in as {self.cur_user['username']} → {self.cur_session['name']}", is_error=False)
+                    pw_entry.set_text("")
+                    return
+
+                self.auth_busy = True
+                pw_entry.set_sensitive(False)
+                submit_btn.set_sensitive(False)
+                set_status("Signing in...", is_error=False)
+
+                uname = self.cur_user["username"]
+                sess = dict(self.cur_session)
+
+                def worker() -> None:
+                    try:
+                        ok, detail = greetd.authenticate_and_start(uname, pw, sess)
+                    except Exception as exc:
+                        ok, detail = False, str(exc)
+
+                    def done() -> bool:
+                        if ok:
+                            save_state(uname, str(sess["name"]))
+                            win.close()
+                            self.quit()
+                        else:
+                            self.auth_busy = False
+                            pw_entry.set_sensitive(True)
+                            submit_btn.set_sensitive(True)
+                            pw_entry.set_text("")
+                            set_status(detail or "Incorrect password", is_error=True)
+                            pw_entry.grab_focus()
+                        return False
+
+                    GLib.idle_add(done)
+
+                threading.Thread(target=worker, daemon=True).start()
+
+            pw_entry.connect("activate", attempt_login)
+            submit_btn.connect("clicked", attempt_login)
+
+            # Keyboard handler: Caps Lock indicator + Esc in preview mode
+            def on_key(_c: Any, keyval: int, _kc: int, state: Gdk.ModifierType) -> bool:
+                caps_on = bool(state & Gdk.ModifierType.LOCK_MASK)
+                if keyval == Gdk.KEY_Caps_Lock:
+                    caps_on = not caps_on
+                caps_lbl.set_visible(caps_on)
+                if preview_mode and keyval == Gdk.KEY_Escape:
+                    win.close()
+                    return True
+                return False
+
+            key_ctrl = Gtk.EventControllerKey()
+            key_ctrl.connect("key-pressed", on_key)
+            win.add_controller(key_ctrl)
+
+            win.set_child(root)
+            win.present()
+            pw_entry.grab_focus()
+
+    return LiquidGreeterApp().run(None)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

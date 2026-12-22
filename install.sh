@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pee-dotfiles Installer for Arch-based Linux + Hyprland
+# pee-dotfiles Ultra-Fast Installer for Arch-based Linux + Hyprland (Liquid Glass Edition)
 # Safe, non-destructive: backs up existing configs before linking and preserves user settings.json across updates.
 
 set -euo pipefail
@@ -12,10 +12,12 @@ INSTALL_GREETER=1
 SELECTED_KEYBOARDS="us"
 IME_PACKAGES=""
 
-INSTALL_WINDOWS=1
-INSTALL_WALLPAPER_ENGINE=1
-INSTALL_PERF=1
-INSTALL_FLATPAK=1
+# Heavy optional stacks default OFF so core desktop installs in ~45s with ZERO AUR builds.
+# Enable upfront in the TUI (Item 5: Optional Extras), via --with-* flags, or anytime later inside Settings!
+INSTALL_WINDOWS=0
+INSTALL_WALLPAPER_ENGINE=0
+INSTALL_PERF=0
+INSTALL_FLATPAK=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -27,22 +29,32 @@ while [ $# -gt 0 ]; do
             shift
             SELECTED_KEYBOARDS="${1:-us}"
             ;;
+        --with-windows) INSTALL_WINDOWS=1 ;;
         --no-windows) INSTALL_WINDOWS=0 ;;
+        --with-wallpaper-engine) INSTALL_WALLPAPER_ENGINE=1 ;;
         --no-wallpaper-engine) INSTALL_WALLPAPER_ENGINE=0 ;;
+        --with-perf) INSTALL_PERF=1 ;;
         --no-perf) INSTALL_PERF=0 ;;
+        --with-flatpak) INSTALL_FLATPAK=1 ;;
         --no-flatpak) INSTALL_FLATPAK=0 ;;
+        --full)
+            INSTALL_WINDOWS=1
+            INSTALL_PERF=1
+            INSTALL_FLATPAK=1
+            ;;
         -h|--help)
             cat <<'EOF'
 Usage: ./install.sh [OPTIONS]
   --yes, --non-interactive  Skip interactive pre-install menu and use defaults/flags
   --skip-packages           Skip pacman/yay package installation (configs & scripts only)
   --no-wallpapers           Skip installing bundled minimalist starter wallpaper pack
-  --no-greeter              Skip installing & enabling the minimalist greetd + ReGreet theme
+  --no-greeter              Skip installing & enabling the Liquid Glass greetd login screen
   --keyboards IDS           Comma-separated keyboard layout IDs (default: us; e.g. us,bamboo,jp)
-  --no-windows              Skip Wine/Winetricks/UMU Windows .exe stack
-  --no-wallpaper-engine     Skip AUR linux-wallpaperengine-git
-  --no-perf                 Skip CachyOS CPU/RAM optimization packages & tweaks
-  --no-flatpak              Skip Flatpak setup
+  --with-windows            Include Windows (.exe) Wine/Winetricks/UMU stack (~1.2 GB)
+  --with-perf               Include advanced CachyOS scx-scheds & rules (zram/earlyoom already in Core)
+  --with-flatpak            Include Flatpak + Flathub setup
+  --with-wallpaper-engine   Include AUR linux-wallpaperengine-git (compiles C++ source, ~8 min)
+  --full                    Enable Windows .exe + Advanced Perf + Flatpak
 EOF
             exit 0
             ;;
@@ -54,18 +66,7 @@ info() { printf "\033[1;34m[pee-dotfiles]\033[0m %s\n" "$*"; }
 warn() { printf "\033[1;33m[warning]\033[0m %s\n" "$*"; }
 ok()   { printf "\033[1;32m[ok]\033[0m %s\n" "$*"; }
 
-ask_yn() {
-    local prompt="$1" default="$2"
-    if [ "$NON_INTERACTIVE" -eq 1 ]; then
-        [ "$default" = "y" ] && return 0 || return 1
-    fi
-    local yn
-    read -r -p "$prompt [$([ "$default" = "y" ] && echo "Y/n" || echo "y/N")]: " yn
-    yn="${yn:-$default}"
-    [[ "$yn" =~ ^[Yy]$ ]]
-}
-
-# ── 0. Interactive Pre-Install Menu ───────────────────────────────────────────
+# ── 0. Interactive Pre-Install Menu (All choices made once upfront!) ──────────
 if [ "$NON_INTERACTIVE" -eq 0 ] && [ -t 0 ] && [ -t 1 ] && command -v python3 >/dev/null 2>&1; then
     CHOICE_FILE="$(mktemp)"
     set +e
@@ -74,6 +75,10 @@ if [ "$NON_INTERACTIVE" -eq 0 ] && [ -t 0 ] && [ -t 1 ] && command -v python3 >/
         --install-packages "$INSTALL_PKGS" \
         --install-wallpapers "$INSTALL_WALLPAPERS" \
         --install-greeter "$INSTALL_GREETER" \
+        --install-windows "$INSTALL_WINDOWS" \
+        --install-perf "$INSTALL_PERF" \
+        --install-flatpak "$INSTALL_FLATPAK" \
+        --install-wallpaper-engine "$INSTALL_WALLPAPER_ENGINE" \
         --keyboards "$SELECTED_KEYBOARDS"
     TUI_RC=$?
     set -e
@@ -89,6 +94,10 @@ data = json.load(open(sys.argv[1], encoding="utf-8"))
 print(f"INSTALL_PKGS={1 if data.get('install_packages', True) else 0}")
 print(f"INSTALL_WALLPAPERS={1 if data.get('install_wallpapers', True) else 0}")
 print(f"INSTALL_GREETER={1 if data.get('install_greeter', True) else 0}")
+print(f"INSTALL_WINDOWS={1 if data.get('install_windows', False) else 0}")
+print(f"INSTALL_PERF={1 if data.get('install_perf', False) else 0}")
+print(f"INSTALL_FLATPAK={1 if data.get('install_flatpak', False) else 0}")
+print(f"INSTALL_WALLPAPER_ENGINE={1 if data.get('install_wallpaper_engine', False) else 0}")
 print(f"SELECTED_KEYBOARDS={shlex.quote(','.join(data.get('keyboards', ['us'])))}")
 print(f"IME_PACKAGES={shlex.quote(' '.join(data.get('ime_packages', [])))}")
 PY
@@ -96,7 +105,6 @@ PY
     fi
     rm -f "$CHOICE_FILE"
 else
-    # Resolve any required IME packages from --keyboards flag
     if command -v python3 >/dev/null 2>&1; then
         IME_PACKAGES="$(python3 - "$REPO_DIR" "$SELECTED_KEYBOARDS" <<'PY'
 import sys
@@ -110,7 +118,7 @@ PY
     fi
 fi
 
-# ── 1. Verify Arch-based environment & Install Packages ───────────────────────
+# ── 1. Ultra-Fast Single-Pass Arch Package Installation ───────────────────────
 AUR_HELPER=""
 if command -v yay >/dev/null 2>&1; then
     AUR_HELPER="yay"
@@ -118,8 +126,8 @@ elif command -v paru >/dev/null 2>&1; then
     AUR_HELPER="paru"
 fi
 
-# Safely install official repo packages: filters out any unavailable/renamed target
-# so a single missing package can NEVER abort the entire pacman transaction.
+# Filters candidate official repo targets against live sync DBs so ONE renamed/missing package
+# can NEVER abort the batch, then installs everything in ONE fast parallel pacman transaction.
 pacman_install_safe() {
     local available_list pkg
     local valid=() missing=()
@@ -138,7 +146,10 @@ pacman_install_safe() {
         [ -n "$pkg" ] && avail["$pkg"]=1
     done <<< "$available_list"
 
+    declare -A seen=()
     for pkg in "$@"; do
+        [ -n "${seen[$pkg]:-}" ] && continue
+        seen["$pkg"]=1
         if [ -n "${avail[$pkg]:-}" ]; then
             valid+=("$pkg")
         else
@@ -164,9 +175,21 @@ aur_install_safe() {
 }
 
 if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
-    info "Installing core Hyprland, Waybar, Wallpaper, Portals, Icons, Fonts & GTK4 stack (official Arch binaries)..."
+    # Speed boost: enable ParallelDownloads = 8 in /etc/pacman.conf if currently commented out
+    if [ -f /etc/pacman.conf ] && grep -q '^#ParallelDownloads' /etc/pacman.conf; then
+        info "Enabling ParallelDownloads = 8 in /etc/pacman.conf for 4-6x faster downloads..."
+        sudo sed -i 's/^#ParallelDownloads.*/ParallelDownloads = 8/' /etc/pacman.conf || true
+    fi
 
-    CORE_PKGS=(
+    # Enable [multilib] upfront ONLY if Windows (.exe) support was selected
+    if [ "$INSTALL_WINDOWS" -eq 1 ] && [ -f /etc/pacman.conf ] && grep -q '^#\[multilib\]' /etc/pacman.conf; then
+        info "Enabling [multilib] repository for Windows (.exe) support..."
+        sudo sed -i '/^#\[multilib\]/,/^#Include = \/etc\/pacman.d\/mirrorlist/ s/^#//' /etc/pacman.conf || true
+        sudo pacman -Sy --noconfirm || warn "pacman -Sy failed; continuing."
+    fi
+
+    # Lean, zero-bloat Core Desktop stack (100% official Arch prebuilt binaries — installs in ~45s!)
+    ALL_PACMAN_PKGS=(
         # Hyprland core & desktop utilities
         hyprland hyprlock hypridle hyprsunset hyprpolkitagent
         waybar awww swaync cava matugen
@@ -174,124 +197,102 @@ if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
         grim slurp wl-clipboard cliphist satty
         gpu-screen-recorder wf-recorder
         pipewire wireplumber pipewire-pulse
-        polkit-gnome network-manager-applet blueman pavucontrol
+        network-manager-applet blueman pavucontrol
         power-profiles-daemon fastfetch
-        # Portals, Keyring & Nautilus polish (screen sharing, thumbnails, Trash, MTP phones, archives)
+        # Lightweight low-RAM & responsiveness daemons (<2 MB total!)
+        zram-generator earlyoom ananicy-cpp
+        # Portals, Keyring & lightweight Nautilus polish (no 250MB sushi/WebKit or Samba bloat!)
         xdg-desktop-portal xdg-desktop-portal-hyprland xdg-desktop-portal-gtk
         gnome-keyring libsecret
-        gvfs gvfs-mtp gvfs-smb gvfs-afc
-        ffmpegthumbnailer webp-pixbuf-loader file-roller sushi
-        # GTK4 / Libadwaita / Python UI runtime & polished icon themes
+        gvfs gvfs-mtp ffmpegthumbnailer webp-pixbuf-loader file-roller
+        # GTK4 / Libadwaita / Layer-Shell UI runtime & crisp icons
         python python-gobject python-cairo python-pillow
         gtk4 libadwaita gtk4-layer-shell
         papirus-icon-theme adwaita-icon-theme
-        # Input Methods (Fcitx5 core — official repo)
+        # Input Methods (Fcitx5 core)
         fcitx5 fcitx5-gtk fcitx5-qt fcitx5-configtool
         playerctl libnotify
-        # Essential fonts (Nerd icons, modern UI, full CJK/Vietnamese/Emoji & web/Office fallbacks)
-        ttf-jetbrains-mono-nerd ttf-firacode-nerd inter-font
-        noto-fonts noto-fonts-cjk noto-fonts-emoji noto-fonts-extra
-        ttf-dejavu ttf-liberation
+        # Crisp essential fonts (~45 MB instead of ~700 MB!)
+        ttf-jetbrains-mono-nerd inter-font
+        noto-fonts noto-fonts-emoji ttf-liberation
         git curl jq which
     )
 
-    # Add selected IME packages (fcitx5-bamboo, fcitx5-mozc, fcitx5-hangul, etc. are in Arch extra!)
-    AUR_IME_PKGS=()
+    # Only pull 310MB CJK font pack if user actually chose Japanese, Korean, or Chinese!
+    if [[ ",$SELECTED_KEYBOARDS," == *",jp,"* || ",$SELECTED_KEYBOARDS," == *",kr,"* || ",$SELECTED_KEYBOARDS," == *",zh_pinyin,"* ]]; then
+        ALL_PACMAN_PKGS+=(noto-fonts-cjk)
+    fi
+
+    ALL_AUR_PKGS=()
     for ime_pkg in $IME_PACKAGES; do
         if pacman -Si "$ime_pkg" >/dev/null 2>&1; then
-            CORE_PKGS+=("$ime_pkg")
+            ALL_PACMAN_PKGS+=("$ime_pkg")
         else
-            AUR_IME_PKGS+=("$ime_pkg")
+            ALL_AUR_PKGS+=("$ime_pkg")
         fi
     done
 
-    pacman_install_safe "${CORE_PKGS[@]}"
+    if [ "$INSTALL_GREETER" -eq 1 ]; then
+        ALL_PACMAN_PKGS+=(greetd greetd-regreet)
+    fi
 
-    # Install yay only if user wants AUR extras and no AUR helper exists
-    if [ -z "$AUR_HELPER" ]; then
-        if ask_yn "No AUR helper found. Install 'yay-bin' (prebuilt, ~10s) for optional AUR extras?" "y"; then
+    if [ "$INSTALL_WINDOWS" -eq 1 ]; then
+        ALL_PACMAN_PKGS+=(
+            wine-staging winetricks icoutils umu-launcher
+            lib32-vulkan-icd-loader lib32-pipewire lib32-gnutls
+            gamemode lib32-gamemode
+        )
+        ALL_AUR_PKGS+=(dxvk-bin vkd3d-proton-bin)
+    fi
+
+    if [ "$INSTALL_PERF" -eq 1 ]; then
+        ALL_PACMAN_PKGS+=(gamemode scx-scheds)
+        ALL_AUR_PKGS+=(cachyos-ananicy-rules)
+    fi
+
+    if [ "$INSTALL_FLATPAK" -eq 1 ]; then
+        ALL_PACMAN_PKGS+=(flatpak)
+    fi
+
+    if [ "$INSTALL_WALLPAPER_ENGINE" -eq 1 ]; then
+        ALL_AUR_PKGS+=(linux-wallpaperengine-git)
+    fi
+
+    info "Installing ${#ALL_PACMAN_PKGS[@]} official Arch binary packages in a single parallel pass..."
+    pacman_install_safe "${ALL_PACMAN_PKGS[@]}"
+
+    # Apply lightweight CachyOS low-RAM sysctl + ZRAM + earlyoom + ananicy-cpp immediately (<1s)
+    sudo install -Dm644 "$REPO_DIR/system/99-pee-perf.conf" /etc/sysctl.d/99-pee-perf.conf 2>/dev/null || true
+    sudo install -Dm644 "$REPO_DIR/system/zram-generator.conf" /etc/systemd/zram-generator.conf 2>/dev/null || true
+    sudo install -Dm644 "$REPO_DIR/system/earlyoom.conf" /etc/default/earlyoom 2>/dev/null || true
+    sudo sysctl --system >/dev/null 2>&1 || true
+    sudo systemctl daemon-reload 2>/dev/null || true
+    sudo systemctl enable --now earlyoom ananicy-cpp 2>/dev/null || true
+
+    # ONLY build yay-bin / touch AUR when an AUR package was actually requested!
+    if [ "${#ALL_AUR_PKGS[@]}" -gt 0 ]; then
+        if [ -z "$AUR_HELPER" ]; then
+            info "Installing prebuilt yay-bin for selected AUR extras (${ALL_AUR_PKGS[*]})..."
             if pacman_install_safe base-devel git; then
                 tmpdir="$(mktemp -d)"
-                if git clone https://aur.archlinux.org/yay-bin.git "$tmpdir/yay-bin" && (cd "$tmpdir/yay-bin" && makepkg -si --noconfirm); then
+                if git clone --depth 1 https://aur.archlinux.org/yay-bin.git "$tmpdir/yay-bin" && (cd "$tmpdir/yay-bin" && makepkg -si --noconfirm); then
                     AUR_HELPER="yay"
                 else
-                    warn "Failed to build yay-bin; skipping AUR packages."
+                    warn "Failed to build yay-bin; skipping AUR extras."
                 fi
                 rm -rf "$tmpdir"
-            else
-                warn "Could not install base-devel/git; skipping AUR packages."
             fi
         fi
-    fi
-
-    if [ -n "$AUR_HELPER" ]; then
-        if [ "${#AUR_IME_PKGS[@]}" -gt 0 ]; then
-            info "Installing AUR IME package(s): ${AUR_IME_PKGS[*]}..."
-            aur_install_safe "$AUR_HELPER" "${AUR_IME_PKGS[@]}"
-        fi
-
-        if [ "$INSTALL_WALLPAPER_ENGINE" -eq 1 ] && ask_yn "Install Steam Wallpaper Engine backend (linux-wallpaperengine-git — builds from C++ source, ~5-10 min)?" "n"; then
-            aur_install_safe "$AUR_HELPER" linux-wallpaperengine-git
-        fi
-    fi
-
-    # Windows (.exe) auto-dependency stack
-    if [ "$INSTALL_WINDOWS" -eq 1 ] && ask_yn "Install Windows (.exe) support stack (multilib, wine-staging, winetricks, umu-launcher, icoutils)?" "y"; then
-        if grep -q '^#\[multilib\]' /etc/pacman.conf; then
-            info "Enabling [multilib] repository in /etc/pacman.conf..."
-            sudo sed -i '/^#\[multilib\]/,/^#Include = \/etc\/pacman.d\/mirrorlist/ s/^#//' /etc/pacman.conf || true
-            sudo pacman -Sy --noconfirm || warn "pacman -Sy failed; continuing."
-        fi
-        pacman_install_safe \
-            wine-staging winetricks icoutils umu-launcher \
-            lib32-vulkan-icd-loader lib32-pipewire lib32-gnutls \
-            gamemode lib32-gamemode
         if [ -n "$AUR_HELPER" ]; then
-            aur_install_safe "$AUR_HELPER" dxvk-bin vkd3d-proton-bin
+            info "Installing selected AUR extras: ${ALL_AUR_PKGS[*]}..."
+            aur_install_safe "$AUR_HELPER" "${ALL_AUR_PKGS[@]}"
         fi
+    else
+        ok "Zero AUR builds needed — skipped slow source compilation!"
     fi
 
-    # CachyOS CPU & RAM Optimization stack
-    if [ "$INSTALL_PERF" -eq 1 ] && ask_yn "Install CachyOS-style CPU & RAM optimizations (zram-generator, earlyoom, ananicy-cpp, scx-scheds)?" "y"; then
-        pacman_install_safe zram-generator earlyoom gamemode ananicy-cpp scx-scheds
-        if [ -n "$AUR_HELPER" ]; then
-            aur_install_safe "$AUR_HELPER" cachyos-ananicy-rules
-        fi
-        sudo install -Dm644 "$REPO_DIR/system/99-pee-perf.conf" /etc/sysctl.d/99-pee-perf.conf || warn "Could not install sysctl perf config."
-        sudo install -Dm644 "$REPO_DIR/system/zram-generator.conf" /etc/systemd/zram-generator.conf || warn "Could not install zram-generator.conf."
-        sudo install -Dm644 "$REPO_DIR/system/earlyoom.conf" /etc/default/earlyoom || warn "Could not install earlyoom.conf."
-        sudo sysctl --system >/dev/null 2>&1 || true
-        sudo systemctl daemon-reload || true
-        sudo systemctl enable --now earlyoom ananicy-cpp 2>/dev/null || true
-    fi
-
-    # Flatpak integration
-    if [ "$INSTALL_FLATPAK" -eq 1 ] && ask_yn "Enable Flatpak + Flathub for the integrated Software manager?" "y"; then
-        pacman_install_safe flatpak
+    if [ "$INSTALL_FLATPAK" -eq 1 ] && command -v flatpak >/dev/null 2>&1; then
         flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
-    fi
-
-    # Minimalist Greeter (greetd + ReGreet frosted-glass login screen)
-    if [ "$INSTALL_GREETER" -eq 1 ]; then
-        info "Installing minimalist Wayland login screen (greetd + greetd-regreet)..."
-        pacman_install_safe greetd greetd-regreet
-        if sudo mkdir -p /etc/greetd /usr/share/backgrounds/pee-dotfiles && \
-           sudo install -Dm644 "$REPO_DIR/config/greetd/config.toml" /etc/greetd/config.toml && \
-           sudo install -Dm644 "$REPO_DIR/config/greetd/hyprland-greeter.lua" /etc/greetd/hyprland-greeter.lua && \
-           sudo install -Dm644 "$REPO_DIR/config/greetd/regreet.toml" /etc/greetd/regreet.toml && \
-           sudo install -Dm644 "$REPO_DIR/config/greetd/regreet.css" /etc/greetd/regreet.css; then
-            sudo rm -f /etc/greetd/hyprland-greeter.conf || true
-            if [ -f "$REPO_DIR/assets/wallpapers/01_midnight_peak.jpg" ]; then
-                sudo install -Dm644 "$REPO_DIR/assets/wallpapers/01_midnight_peak.jpg" /usr/share/backgrounds/pee-dotfiles/greeter.jpg || true
-            fi
-            for dm in sddm gdm lightdm lxdm ly; do
-                sudo systemctl is-enabled "${dm}.service" >/dev/null 2>&1 && sudo systemctl disable "${dm}.service" || true
-            done
-            sudo systemctl enable greetd.service 2>/dev/null || warn "Could not enable greetd.service automatically."
-            ok "Minimalist greetd + ReGreet login theme configured!"
-        else
-            warn "Could not write /etc/greetd configs (run 'sudo ~/.local/bin/pee-greeter apply --enable' later)."
-        fi
     fi
 fi
 
@@ -374,7 +375,42 @@ for unit in pee-updater.service pee-updater.timer pee-nightlight.service pee-nig
     cp -f "$REPO_DIR/config/systemd/user/$unit" "$HOME/.config/systemd/user/$unit"
 done
 
-# ── 6. Install Desktop Entries & Register .exe / .msi MIME Handler ────────────
+# ── 6. Install Liquid Glass Greeter (greetd + pee-liquid-greeter + fallback) ──
+if [ "$INSTALL_GREETER" -eq 1 ] && [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
+    info "Configuring Liquid Glass Wayland Login Screen (greetd + pee-liquid-greeter)..."
+    if sudo mkdir -p /etc/greetd /usr/share/backgrounds/pee-dotfiles /var/cache/pee-greeter && \
+       sudo install -Dm755 "$REPO_DIR/bin/pee-liquid-greeter" /usr/local/bin/pee-liquid-greeter && \
+       sudo install -Dm644 "$REPO_DIR/config/greetd/config.toml" /etc/greetd/config.toml && \
+       sudo install -Dm644 "$REPO_DIR/config/greetd/hyprland-greeter.lua" /etc/greetd/hyprland-greeter.lua && \
+       sudo install -Dm644 "$REPO_DIR/config/greetd/regreet.toml" /etc/greetd/regreet.toml && \
+       sudo install -Dm644 "$REPO_DIR/config/greetd/regreet.css" /etc/greetd/regreet.css; then
+        sudo rm -f /etc/greetd/hyprland-greeter.conf || true
+        sudo chown greeter:greeter /var/cache/pee-greeter 2>/dev/null || sudo chmod 777 /var/cache/pee-greeter 2>/dev/null || true
+        if [ -f "$REPO_DIR/assets/wallpapers/01_midnight_peak.jpg" ]; then
+            sudo install -Dm644 "$REPO_DIR/assets/wallpapers/01_midnight_peak.jpg" /usr/share/backgrounds/pee-dotfiles/greeter.jpg || true
+        fi
+        # Write default greeter theme JSON (pre-selecting current user + Hyprland!)
+        sudo tee /etc/greetd/pee-greeter.json >/dev/null <<EOF
+{
+  "accent_color": "#89b4fa",
+  "glass_opacity": 0.30,
+  "wallpaper": "/usr/share/backgrounds/pee-dotfiles/greeter.jpg",
+  "avatar": "/usr/share/backgrounds/pee-dotfiles/avatar.png",
+  "default_user": "${USER}",
+  "default_session": "Hyprland"
+}
+EOF
+        for dm in sddm gdm lightdm lxdm ly; do
+            sudo systemctl is-enabled "${dm}.service" >/dev/null 2>&1 && sudo systemctl disable "${dm}.service" || true
+        done
+        sudo systemctl enable greetd.service 2>/dev/null || warn "Could not enable greetd.service automatically."
+        ok "Liquid Glass Greeter installed! (User & Session tucked cleanly in corner)"
+    else
+        warn "Could not write /etc/greetd configs (run 'pee-greeter apply --enable' later)."
+    fi
+fi
+
+# ── 7. Install Desktop Entries & Register .exe / .msi MIME Handler ────────────
 info "Installing application launchers and Windows .exe/.msi file handler..."
 for desk in "$REPO_DIR"/desktop/*.desktop; do
     cp -f "$desk" "$HOME/.local/share/applications/"
@@ -387,7 +423,7 @@ if command -v xdg-mime >/dev/null 2>&1; then
     xdg-mime default pee-exe-runner.desktop application/x-msi || true
 fi
 
-# ── 7. Generate User Configs from settings.json & Enable Background Timers ────
+# ── 8. Generate User Configs from settings.json & Enable Background Timers ────
 info "Generating personalized configs from settings.json..."
 pee-apply --no-reload
 
@@ -408,6 +444,7 @@ echo ""
 echo "Installed Configuration:"
 echo "  Keyboards : $SELECTED_KEYBOARDS"
 echo "  Wallpapers: $([ "$INSTALL_WALLPAPERS" -eq 1 ] && echo "Starter pack installed in ~/Pictures/Wallpapers" || echo "Skipped")"
+echo "  Greeter   : $([ "$INSTALL_GREETER" -eq 1 ] && echo "Liquid Glass Greeter (greetd)" || echo "Skipped")"
 echo ""
 echo "Quick Keybinds (customizable in Settings -> Home -> Keybinds):"
 echo "  Super + H       -> Settings App"

@@ -2,11 +2,13 @@
 """Interactive pre-install TUI for pee-dotfiles (zero external dependencies, pure Python curses).
 
 Main Menu:
-  1. Install packages?     [Y/N]
-  2. Wallpaper packs?      [Y/N]
-  3. Keyboard layout       -> opens dedicated Keyboard Layout screen (Move + Enter to toggle, S then Y to confirm)
-  4. Abort
-  5. Confirm & Install
+  1. Install packages?          [Y/N] (Fast core desktop, ~45s, zero AUR compiles)
+  2. Wallpaper packs?           [Y/N]
+  3. Keyboard layout            -> dedicated selector (Move + Enter, S then Y)
+  4. Liquid Glass Greeter?      [Y/N]
+  5. Optional extras            -> toggle Windows (.exe), CachyOS scx-scheds, Flatpak, Wallpaper Engine
+  6. Abort
+  7. Confirm & Install
 """
 
 from __future__ import annotations
@@ -35,6 +37,10 @@ class InstallChoices:
     install_wallpapers: bool = True
     install_greeter: bool = True
     keyboards: list[str] = field(default_factory=lambda: ["us"])
+    install_windows: bool = False
+    install_perf: bool = False
+    install_flatpak: bool = False
+    install_wallpaper_engine: bool = False
 
     def keyboard_summary(self) -> str:
         label_map = {p["id"]: p["label"] for p in KEYBOARD_LAYOUT_PRESETS}
@@ -42,6 +48,18 @@ class InstallChoices:
         if len(names) <= 2:
             return ", ".join(names)
         return f"{names[0]}, {names[1]} (+{len(names) - 2} more)"
+
+    def extras_summary(self) -> str:
+        enabled: list[str] = []
+        if self.install_windows:
+            enabled.append("Windows .exe")
+        if self.install_perf:
+            enabled.append("scx-scheds")
+        if self.install_flatpak:
+            enabled.append("Flatpak")
+        if self.install_wallpaper_engine:
+            enabled.append("Wallpaper Engine")
+        return ", ".join(enabled) if enabled else "None (Fast ~45s)"
 
     def to_dict(self) -> dict[str, Any]:
         pkg_map = {p["id"]: p.get("pkg", "") for p in KEYBOARD_LAYOUT_PRESETS}
@@ -53,6 +71,10 @@ class InstallChoices:
             "keyboards": list(self.keyboards),
             "default_keyboard": self.keyboards[0] if self.keyboards else "us",
             "ime_packages": ime_pkgs,
+            "install_windows": self.install_windows,
+            "install_perf": self.install_perf,
+            "install_flatpak": self.install_flatpak,
+            "install_wallpaper_engine": self.install_wallpaper_engine,
         }
 
 
@@ -92,7 +114,7 @@ def _run_keyboard_screen(stdscr: Any, current: list[str]) -> list[str]:
         max_y, max_x = stdscr.getmaxyx()
 
         _safe_addstr(stdscr, 1, 3, "pee-dotfiles  •  Keyboard Layout & IME Selector", curses.A_BOLD | curses.color_pair(1))
-        _safe_addstr(stdscr, 2, 3, "─" * min(72, max_x - 6), curses.A_DIM)
+        _safe_addstr(stdscr, 2, 3, "─" * min(74, max_x - 6), curses.A_DIM)
         _safe_addstr(
             stdscr,
             3,
@@ -101,7 +123,6 @@ def _run_keyboard_screen(stdscr: Any, current: list[str]) -> list[str]:
             curses.A_DIM,
         )
 
-        # Compute visible scrollable viewport
         list_start_y = 5
         footer_h = 5
         visible_rows = max(4, max_y - list_start_y - footer_h)
@@ -125,9 +146,8 @@ def _run_keyboard_screen(stdscr: Any, current: list[str]) -> list[str]:
             attr = curses.color_pair(2) | curses.A_BOLD if is_cur else (curses.color_pair(3) if is_sel else 0)
             _safe_addstr(stdscr, list_start_y + row_idx, 3, line, attr)
 
-        # Bottom summary & S -> Y confirmation prompt
         bar_y = max_y - 4
-        _safe_addstr(stdscr, bar_y, 3, "─" * min(72, max_x - 6), curses.A_DIM)
+        _safe_addstr(stdscr, bar_y, 3, "─" * min(74, max_x - 6), curses.A_DIM)
         label_map = {p["id"]: p["label"] for p in KEYBOARD_LAYOUT_PRESETS}
         selected_labels = ", ".join(label_map.get(k, k) for k in draft)
         _safe_addstr(stdscr, bar_y + 1, 3, f"Selected ({len(draft)}): {selected_labels}", curses.color_pair(3))
@@ -177,6 +197,53 @@ def _run_keyboard_screen(stdscr: Any, current: list[str]) -> list[str]:
             return current
 
 
+def _run_extras_screen(stdscr: Any, choices: InstallChoices) -> None:
+    """Optional heavy stacks screen (all installable later inside Settings -> Software / Windows Apps)."""
+    items = [
+        ("install_windows", "Windows (.exe) Support Stack", "wine-staging, winetricks, umu-launcher, icoutils (~1.2 GB)"),
+        ("install_perf", "CachyOS Advanced Schedulers", "scx-scheds + cachyos-ananicy-rules (zram/earlyoom already in Core)"),
+        ("install_flatpak", "Flatpak + Flathub Store", "flatpak + Flathub repo for integrated Software Manager"),
+        ("install_wallpaper_engine", "Steam Wallpaper Engine Backend", "AUR linux-wallpaperengine-git (compiles C++ source, ~8 min)"),
+    ]
+    cursor = 0
+
+    while True:
+        stdscr.erase()
+        max_y, max_x = stdscr.getmaxyx()
+
+        _safe_addstr(stdscr, 1, 3, "pee-dotfiles  •  Optional Extras (Can Also Be Installed Later)", curses.A_BOLD | curses.color_pair(1))
+        _safe_addstr(stdscr, 2, 3, "─" * min(76, max_x - 6), curses.A_DIM)
+        _safe_addstr(stdscr, 3, 3, "Leave all OFF for a lightning-fast ~45s core install. Enter/Space: Toggle • Esc/S: Back", curses.A_DIM)
+
+        for idx, (attr_name, title, desc) in enumerate(items):
+            y = 5 + idx * 3
+            val = bool(getattr(choices, attr_name))
+            is_cur = idx == cursor
+            mark = "[x]" if val else "[ ]"
+            line = f" {'▸' if is_cur else ' '} {mark}  {title}"
+            attr = curses.color_pair(2) | curses.A_BOLD if is_cur else (curses.color_pair(3) if val else 0)
+            _safe_addstr(stdscr, y, 3, line, attr)
+            _safe_addstr(stdscr, y + 1, 10, desc, curses.A_DIM)
+
+        _safe_addstr(stdscr, 18, 3, "Press [Enter]/[Space] to toggle • [S] or [Esc] to return to main menu.", curses.color_pair(4))
+        stdscr.refresh()
+        ch = stdscr.getch()
+
+        if ch in (curses.KEY_UP, ord("k")):
+            cursor = (cursor - 1) % len(items)
+        elif ch in (curses.KEY_DOWN, ord("j")):
+            cursor = (cursor + 1) % len(items)
+        elif ch in (curses.KEY_ENTER, 10, 13, ord(" ")):
+            attr_name = items[cursor][0]
+            setattr(choices, attr_name, not bool(getattr(choices, attr_name)))
+        elif ch in (ord("y"), ord("Y")):
+            setattr(choices, items[cursor][0], True)
+        elif ch in (ord("n"), ord("N")):
+            setattr(choices, items[cursor][0], False)
+        elif ch in (27, ord("s"), ord("S"), ord("q"), ord("Q")):
+            return
+
+
 def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
     curses.curs_set(0)
     curses.start_color()
@@ -193,41 +260,42 @@ def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
         stdscr.erase()
         max_y, max_x = stdscr.getmaxyx()
 
-        _safe_addstr(stdscr, 1, 3, "pee-dotfiles Installer  •  Arch Linux + Hyprland", curses.A_BOLD | curses.color_pair(1))
-        _safe_addstr(stdscr, 2, 3, "Clean, minimalist, low-RAM desktop setup", curses.A_DIM)
-        _safe_addstr(stdscr, 3, 3, "─" * min(74, max_x - 6), curses.A_DIM)
-        _safe_addstr(stdscr, 4, 3, "Use ↑/↓ (or 1-6) and press Enter. Press Y/N on Y/N items to toggle.", curses.A_DIM)
+        _safe_addstr(stdscr, 1, 3, "pee-dotfiles Installer  •  Arch Linux + Hyprland (Liquid Glass)", curses.A_BOLD | curses.color_pair(1))
+        _safe_addstr(stdscr, 2, 3, "Ultra-fast single-pass official Arch binary setup (~45s core install)", curses.A_DIM)
+        _safe_addstr(stdscr, 3, 3, "─" * min(76, max_x - 6), curses.A_DIM)
+        _safe_addstr(stdscr, 4, 3, "Use ↑/↓ (or 1-7) and press Enter. Zero surprise prompts after Confirm!", curses.A_DIM)
 
         rows = [
-            ("1. Install packages?", "Y" if choices.install_packages else "N", choices.install_packages),
+            ("1. Install core packages?", "Y" if choices.install_packages else "N", choices.install_packages),
             ("2. Wallpaper packs?", "Y" if choices.install_wallpapers else "N", choices.install_wallpapers),
             ("3. Keyboard layout", choices.keyboard_summary(), True),
-            ("4. Greeter (greetd+ReGreet)?", "Y" if choices.install_greeter else "N", choices.install_greeter),
-            ("5. Abort", "Exit without installing", False),
-            ("6. Confirm & Install", "Start installation now", True),
+            ("4. Liquid Glass Greeter?", "Y" if choices.install_greeter else "N", choices.install_greeter),
+            ("5. Optional extras", choices.extras_summary(), choices.extras_summary() != "None (Fast ~45s)"),
+            ("6. Abort", "Exit without installing", False),
+            ("7. Confirm & Install", "Start single-pass installation now", True),
         ]
 
         for idx, (label, val, positive) in enumerate(rows):
             y = 6 + idx * 2
             is_cur = idx == cursor
             prefix = "▸ " if is_cur else "  "
-            text = f"{prefix}{label:<29} [ {val} ]" if idx < 4 else f"{prefix}{label:<29}   {val}"
+            text = f"{prefix}{label:<27} [ {val} ]" if idx < 5 else f"{prefix}{label:<27}   {val}"
             if is_cur:
                 attr = curses.color_pair(2) | curses.A_BOLD
-            elif idx == 4:
-                attr = curses.color_pair(5)
             elif idx == 5:
+                attr = curses.color_pair(5)
+            elif idx == 6:
                 attr = curses.color_pair(3) | curses.A_BOLD
             else:
                 attr = curses.color_pair(3) if positive else curses.color_pair(4)
             _safe_addstr(stdscr, y, 3, text, attr)
 
-        _safe_addstr(stdscr, 19, 3, "─" * min(74, max_x - 6), curses.A_DIM)
+        _safe_addstr(stdscr, 21, 3, "─" * min(76, max_x - 6), curses.A_DIM)
         _safe_addstr(
             stdscr,
-            20,
+            22,
             3,
-            "Includes: Hyprland, Waybar (4-side), Kitty, Nautilus, ReGreet, Portals & Fonts",
+            "Core includes: Hyprland, Waybar, awww, SwayNC, Liquid Glass Greeter, Kitty, Nautilus, ZRAM & Fonts",
             curses.A_DIM,
         )
 
@@ -235,10 +303,10 @@ def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
         ch = stdscr.getch()
 
         if ch in (curses.KEY_UP, ord("k")):
-            cursor = (cursor - 1) % 6
+            cursor = (cursor - 1) % 7
         elif ch in (curses.KEY_DOWN, ord("j")):
-            cursor = (cursor + 1) % 6
-        elif ch in (ord("1"), ord("2"), ord("3"), ord("4"), ord("5"), ord("6")):
+            cursor = (cursor + 1) % 7
+        elif ch in (ord("1"), ord("2"), ord("3"), ord("4"), ord("5"), ord("6"), ord("7")):
             cursor = ch - ord("1")
             if cursor == 0:
                 choices.install_packages = not choices.install_packages
@@ -249,8 +317,10 @@ def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
             elif cursor == 3:
                 choices.install_greeter = not choices.install_greeter
             elif cursor == 4:
-                return False
+                _run_extras_screen(stdscr, choices)
             elif cursor == 5:
+                return False
+            elif cursor == 6:
                 return True
         elif ch in (ord("y"), ord("Y")):
             if cursor == 0:
@@ -276,8 +346,10 @@ def _run_curses_menu(stdscr: Any, choices: InstallChoices) -> bool:
             elif cursor == 3:
                 choices.install_greeter = not choices.install_greeter
             elif cursor == 4:
-                return False
+                _run_extras_screen(stdscr, choices)
             elif cursor == 5:
+                return False
+            elif cursor == 6:
                 return True
         elif ch in (27, ord("q"), ord("Q")):
             return False
@@ -289,6 +361,10 @@ def main() -> int:
     parser.add_argument("--install-packages", type=int, default=1)
     parser.add_argument("--install-wallpapers", type=int, default=1)
     parser.add_argument("--install-greeter", type=int, default=1)
+    parser.add_argument("--install-windows", type=int, default=0)
+    parser.add_argument("--install-perf", type=int, default=0)
+    parser.add_argument("--install-flatpak", type=int, default=0)
+    parser.add_argument("--install-wallpaper-engine", type=int, default=0)
     parser.add_argument("--keyboards", default="us")
     args = parser.parse_args()
 
@@ -298,6 +374,10 @@ def main() -> int:
         install_wallpapers=bool(args.install_wallpapers),
         install_greeter=bool(args.install_greeter),
         keyboards=kbs,
+        install_windows=bool(args.install_windows),
+        install_perf=bool(args.install_perf),
+        install_flatpak=bool(args.install_flatpak),
+        install_wallpaper_engine=bool(args.install_wallpaper_engine),
     )
 
     confirmed = curses.wrapper(_run_curses_menu, choices)

@@ -153,13 +153,13 @@ def get_default_settings() -> dict[str, Any]:
             "accent_color": "#89b4fa",
             "low_ram_mode": False,
             "blur_enabled": True,
-            "blur_size": 5,
-            "blur_passes": 2,
-            "blur_vibrancy": 0.18,
+            "blur_size": 8,
+            "blur_passes": 3,
+            "blur_vibrancy": 0.24,
             "kitty_opacity": 0.82,
             "window_active_opacity": 0.96,
             "window_inactive_opacity": 0.90,
-            "corner_rounding": 12,
+            "corner_rounding": 14,
             "border_size": 1,
             "fastfetch_logo_mode": "default",  # default | image | ascii
             "fastfetch_logo_path": "",
@@ -176,6 +176,7 @@ def get_default_settings() -> dict[str, Any]:
             },
             "lockscreen": "",
             "greeter": "",
+            "greeter_glass_opacity": 0.30,
             "live": {
                 "pause_on_fullscreen": True,
                 "pause_on_focus": False,
@@ -223,7 +224,7 @@ def get_default_settings() -> dict[str, Any]:
             "autohide_delay_ms": 400,
             "position": "bottom",  # bottom | left | right
             "icon_size": 42,
-            "transparency": 0.82,
+            "transparency": 0.58,
             "hover_animation": True,
             "click_animation": True,
             "items": [
@@ -238,7 +239,7 @@ def get_default_settings() -> dict[str, Any]:
         "waybar": {
             "position": "top",  # top | bottom | left | right
             "mode": "float",  # fill | float | autohide-float | autohide-fill
-            "transparency": 0.85,
+            "transparency": 0.62,
             "max_workspaces": 8,
             "height": 40,
             "width": 46,

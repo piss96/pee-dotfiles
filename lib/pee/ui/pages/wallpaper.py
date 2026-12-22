@@ -158,16 +158,50 @@ def build_wallpaper_page(
 
     targets_group.add(cards_row)
 
-    greeter_theme_row = Adw.ActionRow(
-        title="Minimalist Greeter Theme (greetd + ReGreet)",
-        subtitle="Syncs the frosted-glass login card, accent color, and greeter wallpaper (prompts via pkexec)",
+    greeter_op_row = Adw.ActionRow(
+        title="Liquid Glass Greeter Opacity",
+        subtitle="Adjust glass translucency across the login password capsule and corner User/Session pills",
     )
-    sync_greeter_btn = Gtk.Button(label="Sync Theme")
+    greeter_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.15, 0.80, 0.05)
+    greeter_scale.set_size_request(180, -1)
+    greeter_scale.set_digits(2)
+    greeter_scale.set_draw_value(True)
+    greeter_scale.set_valign(Gtk.Align.CENTER)
+    greeter_scale.set_value(float(wp.get("greeter_glass_opacity", 0.30)))
+    greeter_scale.connect(
+        "value-changed",
+        lambda s: (wp.__setitem__("greeter_glass_opacity", round(s.get_value(), 2)), mark_dirty()),
+    )
+    greeter_op_row.add_suffix(greeter_scale)
+    targets_group.add(greeter_op_row)
+
+    greeter_theme_row = Adw.ActionRow(
+        title="Liquid Glass Greeter (greetd)",
+        subtitle="User & Session stay tucked in the corner; syncs wallpaper, avatar, accent, and glass opacity",
+    )
+    preview_greeter_btn = Gtk.Button(label="Preview")
+    preview_greeter_btn.set_valign(Gtk.Align.CENTER)
+    preview_greeter_btn.connect(
+        "clicked",
+        lambda *_: subprocess.Popen(
+            [
+                "pee-liquid-greeter",
+                "--preview",
+                "--accent",
+                str(settings.get("home", {}).get("accent_color", "#89b4fa")),
+                "--opacity",
+                f"{float(wp.get('greeter_glass_opacity', 0.30)):.2f}",
+            ]
+        ),
+    )
+    sync_greeter_btn = Gtk.Button(label="Sync Greeter")
+    sync_greeter_btn.add_css_class("suggested-action")
     sync_greeter_btn.set_valign(Gtk.Align.CENTER)
     sync_greeter_btn.connect(
         "clicked",
-        lambda *_: (subprocess.Popen(["pee-greeter", "apply"]), notify_toast("Syncing minimalist ReGreet theme...")),
+        lambda *_: (subprocess.Popen(["pee-greeter", "apply"]), notify_toast("Syncing Liquid Glass Greeter...")),
     )
+    greeter_theme_row.add_suffix(preview_greeter_btn)
     greeter_theme_row.add_suffix(sync_greeter_btn)
     targets_group.add(greeter_theme_row)
     page.add(targets_group)

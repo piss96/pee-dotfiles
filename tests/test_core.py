@@ -550,15 +550,101 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         with mock.patch("shutil.which", side_effect=lambda b: f"/usr/bin/{b}" if b in ("swww", "swww-daemon") else None):
             self.assertEqual(wp_mod.resolve_wallpaper_backend(), ("/usr/bin/swww", "/usr/bin/swww-daemon"))
 
-        # 5. install.sh uses pacman_install_safe, awww, papirus-icon-theme, and has NO nonexistent pipewire-utils
+        # 5. install.sh uses single-pass pacman_install_safe, ParallelDownloads, awww, papirus-icon-theme, and skips bloat
         inst = (REPO_ROOT / "install.sh").read_text(encoding="utf-8")
         self.assertIn("pacman_install_safe()", inst)
+        self.assertIn("ParallelDownloads = 8", inst)
+        self.assertIn("pee-liquid-greeter", inst)
         self.assertIn("awww", inst)
         self.assertIn("papirus-icon-theme", inst)
         self.assertIn("hyprpolkitagent", inst)
-        self.assertNotIn("pipewire-utils", inst)
+        inst_no_comments = "\n".join(line for line in inst.splitlines() if not line.lstrip().startswith("#"))
+        for bloat in ("pipewire-utils", "noto-fonts-extra", "ttf-firacode-nerd", "sushi"):
+            self.assertNotIn(bloat, inst_no_comments)
         res = subprocess.run(["bash", "-n", str(REPO_ROOT / "install.sh")], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_liquid_greeter_ipc_and_fast_installer(self) -> None:
+        import socket as _sock
+        import threading as _threading
+        from pee.installer_tui import InstallChoices
+
+        # 1. Verify TUI defaults heavy optional extras OFF for fast install
+        fast = InstallChoices()
+        self.assertFalse(fast.install_windows)
+        self.assertFalse(fast.install_wallpaper_engine)
+        self.assertEqual(fast.extras_summary(), "None (Fast ~45s)")
+
+        # 2. Load pee-liquid-greeter module and test CSS + real UNIX socket greetd-ipc(7) flow
+        loader = importlib.machinery.SourceFileLoader("pee_liquid_greeter_mod", str(REPO_ROOT / "bin" / "pee-liquid-greeter"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        lg = importlib.util.module_from_spec(spec)
+        loader.exec_module(lg)
+
+        gcss = lg.build_greeter_css("#cba6f7", 0.30)
+        self.assertIn("#cba6f7", gcss)
+        self.assertIn(".lg-password-pill", gcss)
+        self.assertIn(".lg-corner-pill", gcss)
+        self.assertIn("opacity: 0.66;", gcss)
+
+        # Spin up a mock greetd-ipc(7) UNIX socket server to verify exact wire framing & auth flow
+        sock_path = self.tmp_path / "greetd.sock"
+        received: list[dict[str, object]] = []
+
+        def mock_greetd(accept_pw: str) -> None:
+            srv = _sock.socket(_sock.AF_UNIX, _sock.SOCK_STREAM)
+            srv.bind(str(sock_path))
+            srv.listen(2)
+            for _ in range(2):
+                conn, _ = srv.accept()
+                with conn:
+                    while True:
+                        hdr = conn.recv(4)
+                        if not hdr:
+                            break
+                        (n,) = struct.unpack("=I", hdr)
+                        req = json.loads(conn.recv(n).decode("utf-8"))
+                        received.append(req)
+                        rtype = req["type"]
+                        if rtype == "create_session":
+                            rep = {"type": "auth_message", "auth_message_type": "secret", "auth_message": "Password:"}
+                        elif rtype == "post_auth_message_response":
+                            if req.get("response") == accept_pw:
+                                rep = {"type": "success"}
+                            else:
+                                rep = {"type": "error", "error_type": "auth_error", "description": "Incorrect password"}
+                        elif rtype in ("start_session", "cancel_session"):
+                            rep = {"type": "success"}
+                        else:
+                            rep = {"type": "error", "error_type": "error", "description": "unknown"}
+                        raw = json.dumps(rep).encode("utf-8")
+                        conn.sendall(struct.pack("=I", len(raw)) + raw)
+                        if rtype in ("start_session", "cancel_session"):
+                            break
+            srv.close()
+
+        t = _threading.Thread(target=mock_greetd, args=("hunter2",), daemon=True)
+        t.start()
+        for _ in range(40):
+            if sock_path.exists():
+                break
+            __import__("time").sleep(0.02)
+
+        client = lg.GreetdClient(str(sock_path))
+        sess = {"name": "Hyprland", "exec": ["Hyprland"], "type": "wayland", "desktop_names": "Hyprland"}
+
+        # Wrong password -> returns False & cancels cleanly
+        ok_bad, msg_bad = client.authenticate_and_start("alice", "wrong", sess)
+        self.assertFalse(ok_bad)
+        self.assertIn("Incorrect", msg_bad)
+
+        # Correct password -> succeeds and starts Hyprland session
+        ok_good, _msg_good = client.authenticate_and_start("alice", "hunter2", sess)
+        self.assertTrue(ok_good)
+        t.join(timeout=3)
+        self.assertIn("start_session", [r["type"] for r in received])
+        self.assertIn("cancel_session", [r["type"] for r in received])
 
 
 if __name__ == "__main__":
