@@ -606,6 +606,9 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                         continue
                     visible_entries.append(entry)
 
+                n = len(visible_entries)
+                count_lbl.set_label(f"{n} result{'s' if n != 1 else ''}")
+
                 if not visible_entries:
                     empty_row = Gtk.ListBoxRow()
                     empty_row.set_selectable(False)

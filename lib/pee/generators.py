@@ -648,7 +648,7 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
             "on-click": "pee-nightlight toggle && pkill -RTMIN+8 waybar",
         },
         "tray": {
-            "icon-size": int(tray.get("icon_size", 16)),
+            "icon-size": min(int(tray.get("icon_size", 16)), 14),
             "spacing": int(tray.get("spacing", 8)),
             "reverse-direction": bool(tray.get("reverse_direction", False)),
         },
@@ -741,12 +741,12 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
         config_obj["height"] = max(height, 34) if stacked_weather_clock else height
 
     bg_rgba = _hex_to_rgba("#12131c", transparency)
-    pill_rgba = f"rgba(255, 255, 255, {min(0.16, max(0.06, transparency * 0.14)):.2f})"
-    pill_hover = "rgba(255, 255, 255, 0.18)"
-    border_rgba = "rgba(255, 255, 255, 0.24)"
-    acc_glow = _hex_to_rgba(accent, 0.42)
-    acc_soft = _hex_to_rgba(accent, 0.22)
-    radius = "18px" if is_float else "0px"
+    pill_rgba = f"rgba(255, 255, 255, {min(0.14, max(0.05, transparency * 0.12)):.2f})"
+    pill_hover = "rgba(255, 255, 255, 0.16)"
+    border_rgba = "rgba(255, 255, 255, 0.18)"
+    acc_glow = _hex_to_rgba(accent, 0.40)
+    acc_soft = _hex_to_rgba(accent, 0.20)
+    radius = "16px" if is_float else "0px"
     edge_border = {
         "top": f"border-bottom: 1px solid {border_rgba}",
         "bottom": f"border-top: 1px solid {border_rgba}",
@@ -755,9 +755,9 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
     }[position]
     border_rule = f"1px solid {border_rgba}" if is_float else f"0px; {edge_border}"
     bar_shadow = (
-        "box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.34), inset 0 -1px 0 rgba(255, 255, 255, 0.08), 0 12px 34px rgba(0, 0, 0, 0.40);"
+        "box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 -1px 0 rgba(255, 255, 255, 0.05), 0 10px 30px rgba(0, 0, 0, 0.38);"
         if is_float
-        else "box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);"
+        else "box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);"
     )
 
     pill_margin = "2px 3px" if is_vertical else "3px 2px"
@@ -794,28 +794,28 @@ window#waybar {{
 
 #workspaces {{
     background: {pill_rgba};
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
     margin: {ws_margin};
-    padding: 2px 5px;
-    border-radius: 12px;
+    padding: 1px 4px;
+    border-radius: 11px;
 }}
 
 #workspaces button {{
-    color: #bcc6e2;
+    color: #aeb6cf;
     padding: {ws_btn_pad};
-    margin: 2px 2px;
-    border-radius: 9px;
+    margin: 1px 1px;
+    border-radius: 8px;
     background: transparent;
-    transition: all 0.2s ease;
+    transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }}
 
 #workspaces button.active {{
     background: {accent};
     color: #0e1017;
     font-weight: 700;
-    min-width: {"18px" if is_vertical else "24px"};
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 0 12px {acc_glow};
+    min-width: {"18px" if is_vertical else "22px"};
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.40), 0 0 10px {acc_glow};
 }}
 
 #workspaces button.urgent {{
@@ -831,11 +831,11 @@ window#waybar {{
 
 #weather-clock {{
     background: {pill_rgba};
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
     margin: {pill_margin};
-    padding: {"4px 4px" if is_vertical else "1px 13px"};
-    border-radius: 12px;
+    padding: {"4px 4px" if is_vertical else "1px 12px"};
+    border-radius: 11px;
     transition: all 0.18s ease;
 }}
 
@@ -887,12 +887,12 @@ window#waybar {{
 #custom-notification,
 #custom-power {{
     background: {pill_rgba};
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
     color: #f4f7fe;
     margin: {pill_margin};
     padding: {pill_padding};
-    border-radius: 12px;
+    border-radius: 11px;
     transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
 }}
 
@@ -908,7 +908,7 @@ window#waybar {{
 #custom-nightlight:hover,
 #custom-notification:hover {{
     background: {pill_hover};
-    border-color: rgba(255, 255, 255, 0.28);
+    border-color: rgba(255, 255, 255, 0.22);
 }}
 
 #custom-search,
