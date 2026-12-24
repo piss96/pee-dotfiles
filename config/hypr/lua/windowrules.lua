@@ -5,7 +5,9 @@ hl.window_rule({
     name = "pee-settings",
     match = { class = "^(dev\\.piss96\\.pee\\.Settings|pee-settings)$" },
     float = true,
-    size = { 1100, 720 },
+    -- Percent-based sizing so the window never overflows smaller/scaled displays
+    -- (fixed px sizes clip rows & controls when the monitor uses fractional scale)
+    size = { "monitor_w * 0.72", "monitor_h * 0.82" },
     center = true,
 })
 
@@ -33,7 +35,7 @@ hl.window_rule({
     name = "pee-exe-runner",
     match = { class = "^(dev\\.piss96\\.pee\\.ExeRunner|pee-exe-runner)$" },
     float = true,
-    size = { 560, 440 },
+    size = { "monitor_w * 0.42", "monitor_h * 0.56" },
     center = true,
 })
 
@@ -41,7 +43,7 @@ hl.window_rule({
     name = "pee-updater",
     match = { class = "^(dev\\.piss96\\.pee\\.Updater|pee-updater)$" },
     float = true,
-    size = { 520, 360 },
+    size = { "monitor_w * 0.40", "monitor_h * 0.46" },
     center = true,
 })
 

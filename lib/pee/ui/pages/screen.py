@@ -99,7 +99,8 @@ def build_screen_page(
 
         hz_val = str(saved.get("refresh", ""))
         hz_row.set_selected(hz_vals.index(hz_val) if hz_val in hz_vals else 0)
-        scale_row.set_value(float(saved.get("scale", m_info.get("scale", 1.0))))
+        raw_scale = saved.get("scale", "auto")
+        scale_row.set_value(float(raw_scale) if str(raw_scale) not in ("auto", "") else float(m_info.get("scale", 1.0)))
         pos_row.set_text(str(saved.get("position", "auto")))
         rot_row.set_selected(int(saved.get("transform", m_info.get("transform", 0))) % 4)
         vrr_row.set_active(bool(saved.get("vrr", m_info.get("vrr", False))))

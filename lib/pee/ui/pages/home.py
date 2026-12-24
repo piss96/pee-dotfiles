@@ -56,11 +56,23 @@ def build_home_page(
     hero_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
     hero_card.add_css_class("pee-hero-card")
 
+    # Fixed-size circular frame: the Picture is clipped inside a square box so a
+    # tall/wide image can never stretch the widget or break the hero row layout
+    avatar_frame = Gtk.Box()
+    avatar_frame.set_size_request(84, 84)
+    avatar_frame.set_halign(Gtk.Align.START)
+    avatar_frame.set_valign(Gtk.Align.START)
+    avatar_frame.add_css_class("pee-avatar-frame")
+
     avatar_img = Gtk.Picture()
-    avatar_img.set_size_request(78, 78)
     avatar_img.set_content_fit(Gtk.ContentFit.COVER)
     avatar_img.set_overflow(Gtk.Overflow.HIDDEN)
+    avatar_img.set_halign(Gtk.Align.FILL)
+    avatar_img.set_valign(Gtk.Align.FILL)
+    avatar_img.set_hexpand(False)
+    avatar_img.set_vexpand(False)
     avatar_img.add_css_class("pee-avatar")
+    avatar_frame.append(avatar_img)
 
     def refresh_avatar_preview() -> None:
         p = Path(str(home.get("avatar_path") or "")).expanduser()
@@ -70,7 +82,7 @@ def build_home_page(
             avatar_img.set_filename(str(p))
 
     refresh_avatar_preview()
-    hero_card.append(avatar_img)
+    hero_card.append(avatar_frame)
 
     info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
     info_col.set_hexpand(True)

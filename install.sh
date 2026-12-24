@@ -464,6 +464,26 @@ for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
     fi
 done
 
+# ── 9. Live-Apply Into The Running Session (no reboot needed) ─────────────────
+if command -v hyprctl >/dev/null 2>&1 && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    info "Reloading the running Hyprland session so keybinds, look & autostart apply immediately..."
+    hyprctl reload || true
+    # Give the reload a beat, then start the user daemons that a fresh session would
+    # have spawned (waybar, swaync, wallpaper, watchers) without a logout:
+    if ! pgrep -x "pee-wallpaper-daemon" >/dev/null 2>&1; then
+        "$HOME/.local/bin/pee-wallpaper-daemon" restore >/dev/null 2>&1 &
+    fi
+    if ! pgrep -x "pee-syswatcher" >/dev/null 2>&1; then
+        "$HOME/.local/bin/pee-syswatcher" >/dev/null 2>&1 &
+    fi
+    if ! pgrep -x "hypridle" >/dev/null 2>&1; then
+        hypridle >/dev/null 2>&1 &
+    fi
+    pgrep -x waybar >/dev/null || (sleep 0.5; waybar >/tmp/pee-waybar.log 2>&1 &)
+    pgrep -x swaync >/dev/null || swaync >/dev/null 2>&1 &
+    disown -a 2>/dev/null || true
+fi
+
 ok "pee-dotfiles installed successfully!"
 echo ""
 echo "Installed Configuration:"

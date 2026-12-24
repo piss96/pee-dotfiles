@@ -147,9 +147,9 @@ def get_default_settings() -> dict[str, Any]:
             "default_keyboard": "us",
             "weather_enabled": True,
             "weather_unit": "C",
-            "power_profile": "balanced",
+            "power_profile": "performance",
             "auto_power_saver_on_battery": True,
-            "auto_theme_matugen": False,
+            "auto_theme_matugen": True,
             "accent_color": "#89b4fa",
             "low_ram_mode": False,
             "blur_enabled": True,
@@ -179,7 +179,7 @@ def get_default_settings() -> dict[str, Any]:
             "greeter_glass_opacity": 0.30,
             "live": {
                 "pause_on_fullscreen": True,
-                "pause_on_focus": False,
+                "pause_on_focus": True,
                 "pause_on_battery_below": True,
                 "battery_threshold": 25,
                 "pause_on_lock": True,
@@ -218,7 +218,7 @@ def get_default_settings() -> dict[str, Any]:
             },
         },
         "dock": {
-            "enabled": True,
+            "enabled": False,
             "floating": True,
             "autohide": False,
             "autohide_delay_ms": 400,
@@ -241,8 +241,8 @@ def get_default_settings() -> dict[str, Any]:
             "mode": "float",  # fill | float | autohide-float | autohide-fill
             "transparency": 0.62,
             "max_workspaces": 8,
-            "height": 40,
-            "width": 46,
+            "height": 34,
+            "width": 40,
             "modules_left": [
                 "custom/search",
                 "custom/settings",

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import configparser
-import json
 import operator
 import os
 import shlex
@@ -280,7 +279,7 @@ def pin_entry_to_dock(entry: LauncherEntry) -> None:
             }
         )
     save_settings(settings)
-    if settings.get("dock", {}).get("enabled", True):
+    if settings.get("dock", {}).get("enabled", False):
         if DOCK_PID_FILE.exists():
             try:
                 os.kill(int(DOCK_PID_FILE.read_text(encoding="utf-8").strip()), signal.SIGTERM)
@@ -299,10 +298,15 @@ def launch_launcher(initial_tab: str | None = None) -> int:
     import gi  # type: ignore
 
     gi.require_version("Gtk", "4.0")
-    gi.require_version("GdkPixbuf", "2.0")
-    from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # type: ignore
+    from gi.repository import Gdk, Gio, GLib, Gtk  # type: ignore
 
     def _load_clip_thumbnail_async(raw_line: str, img_widget: Gtk.Image) -> None:
+        """Decode clipboard image thumbnails off-thread; only the final bytes reach GTK.
+
+        GdkPixbuf/Gdk.Texture objects must never be constructed on a worker thread —
+        GTK is not thread-safe and mixing threads segfaults the launcher mid-click
+        (the reported "launcher closes when clicking clipboard/history" bug).
+        """
         if not shutil.which("cliphist"):
             return
 
@@ -311,16 +315,17 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                 proc = subprocess.run(["cliphist", "decode"], input=raw_line.encode("utf-8"), capture_output=True, timeout=3)
                 if proc.returncode != 0 or not proc.stdout:
                     return
-                loader = GdkPixbuf.PixbufLoader()
-                loader.write(proc.stdout)
-                loader.close()
-                pb = loader.get_pixbuf()
-                if pb is None:
-                    return
-                scaled = pb.scale_simple(48, 32, GdkPixbuf.InterpType.BILINEAR)
-                if scaled is not None:
-                    tex = Gdk.Texture.new_for_pixbuf(scaled)
-                    GLib.idle_add(lambda: (img_widget.set_from_paintable(tex), False)[1])
+                raw_bytes = bytes(proc.stdout)
+
+                def apply() -> bool:
+                    try:
+                        stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(raw_bytes))
+                        img_widget.set_from_stream(stream)
+                    except Exception:
+                        pass
+                    return False
+
+                GLib.idle_add(apply)
             except Exception:
                 pass
 
@@ -436,15 +441,18 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                 tabs_bar.append(tb)
             inner.append(tabs_bar)
 
-            # History subfilter pills
+            # History subfilter pills (only meaningful inside the History tab)
             hist_filter_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            hist_filter_box.set_halign(Gtk.Align.CENTER)
             hist_btns: dict[str, Gtk.ToggleButton] = {}
             for tag in ("All", "Opened", "Modified", "New"):
                 hb = Gtk.ToggleButton(label=tag)
                 hb.add_css_class("pee-pill-toggle")
+                hb.add_css_class("launcher-filter-pill")
                 hb.set_active(tag == "All")
                 hist_btns[tag] = hb
                 hist_filter_box.append(hb)
+            hist_filter_box.set_visible(self.active_tab == "history")
             inner.append(hist_filter_box)
 
             # Results list
@@ -475,6 +483,12 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                 pair.append(desc)
                 footer.append(pair)
             inner.append(footer)
+
+            # Live result counter (updates with every render)
+            count_lbl = Gtk.Label(label="")
+            count_lbl.add_css_class("dim-label")
+            count_lbl.set_halign(Gtk.Align.CENTER)
+            inner.append(count_lbl)
 
             card.append(inner)
 
@@ -525,10 +539,14 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                 elif entry.kind == "shell":
                     subprocess.Popen(["pee-terminal", "-e", "bash", "-lc", f"{entry.payload}; echo; read -n 1 -p 'Press any key...'"])
                 elif entry.kind == "app":
-                    if shutil.which("hyprctl"):
-                        subprocess.Popen(["hyprctl", "dispatch", f"hl.dsp.exec_cmd({json.dumps(entry.payload)})"])
-                    else:
+                    # Spawn directly as a detached session — do NOT route through
+                    # `hyprctl dispatch hl.dsp.exec_cmd(...)`; Hyprland 0.57 evaluates
+                    # dispatch args as Lua, so raw Python there fails silently and
+                    # apps never open (the reported "apps won't run" bug).
+                    try:
                         subprocess.Popen(shlex.split(entry.payload), start_new_session=True)
+                    except (OSError, ValueError):
+                        subprocess.Popen(["sh", "-c", entry.payload], start_new_session=True)
                 elif entry.kind == "history":
                     subprocess.Popen(["xdg-open", entry.payload], start_new_session=True)
                 elif entry.kind == "clipboard":
@@ -617,10 +635,14 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                         img = Gtk.Image.new_from_file(entry.icon)
                     else:
                         img = Gtk.Image.new_from_icon_name(resolve_icon_name(win.get_display(), entry.icon or "application-x-executable"))
-                    img.set_pixel_size(32)
+                    img.set_pixel_size(26)
+                    icon_chip = Gtk.Box()
+                    icon_chip.add_css_class("launcher-row-icon")
+                    icon_chip.set_valign(Gtk.Align.CENTER)
+                    icon_chip.append(img)
                     if entry.kind == "clipboard" and entry.tag == "Image" and entry.payload:
                         _load_clip_thumbnail_async(entry.payload, img)
-                    hb.append(img)
+                    hb.append(icon_chip)
 
                     text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
                     text_col.set_hexpand(True)
@@ -650,12 +672,14 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                         del_btn = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Delete Clipboard Entry")
                         del_btn.add_css_class("flat")
                         del_btn.set_valign(Gtk.Align.CENTER)
+                        del_btn.set_focusable(False)
                         del_btn.connect("clicked", lambda _b, e=entry: delete_clip_entry(e))
                         hb.append(del_btn)
 
                     if entry.kind in ("app", "history", "clipboard") and entry.payload:
                         pin_btn = Gtk.Button(icon_name="view-pin-symbolic", tooltip_text="Pin to Dock")
                         pin_btn.add_css_class("flat")
+                        pin_btn.set_focusable(False)
                         pin_btn.set_valign(Gtk.Align.CENTER)
                         pin_btn.connect("clicked", lambda _b, e=entry: pin_entry_to_dock(e))
                         hb.append(pin_btn)
@@ -679,6 +703,7 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                 search.grab_focus()
 
             for tid, tb in tab_btns.items():
+                tb.set_focusable(False)
                 tb.connect("toggled", lambda b, k=tid: switch_tab(k) if (b.get_active() and not in_tab_toggle[0]) else None)
 
             in_hf_toggle = [False]
@@ -690,8 +715,10 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                     b.set_active(k == tag)
                 in_hf_toggle[0] = False
                 render_list()
+                search.grab_focus()
 
             for tag, hb in hist_btns.items():
+                hb.set_focusable(False)
                 hb.connect("toggled", lambda b, k=tag: switch_hf(k) if (b.get_active() and not in_hf_toggle[0]) else None)
 
             search.connect("search-changed", lambda *_: render_list())

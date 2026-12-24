@@ -82,7 +82,7 @@ def _item_is_running(item: dict[str, Any], running: set[str]) -> bool:
 
 def launch_dock(only_if_enabled: bool = False) -> int:
     settings = load_settings()
-    if only_if_enabled and not settings.get("dock", {}).get("enabled", True):
+    if only_if_enabled and not settings.get("dock", {}).get("enabled", False):
         return 0
 
     from .layer_shell import is_layer_shell_available, load_layer_shell
@@ -291,10 +291,12 @@ def launch_dock(only_if_enabled: bool = False) -> int:
             cmd = str(item.get("exec", "")).strip()
             if not cmd:
                 return
-            if shutil.which("hyprctl") and not cmd.startswith("bash "):
-                subprocess.Popen(["hyprctl", "dispatch", f"hl.dsp.exec_cmd({json.dumps(cmd)})"])
-            else:
+            # Spawn directly — `hyprctl dispatch` evaluates args as Lua on 0.57,
+            # so routing raw commands through it silently fails (apps never open).
+            try:
                 subprocess.Popen(shlex.split(cmd), start_new_session=True)
+            except (OSError, ValueError):
+                subprocess.Popen(["sh", "-c", cmd], start_new_session=True)
 
         def _show_context_menu(self, anchor: Gtk.Widget, item: dict[str, Any], vertical: bool) -> None:
             item_id = str(item.get("id", ""))

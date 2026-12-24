@@ -1,0 +1,3 @@
+- Only read, edit, commit, and push files in this repository (`piss96/pee-dotfiles`) and `~/.config/`.
+- Never touch other Git repositories.
+- Always verify `git remote -v` points to `piss96/pee-dotfiles` before pushing.

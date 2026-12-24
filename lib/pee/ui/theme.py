@@ -61,6 +61,16 @@ window.pee-app-window headerbar {{
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }}
 
+/* Preferences pages: give the grouped lists breathing room so nothing clips */
+window.pee-app-window preferencespage scrolledwindow > viewport,
+window.pee-app-window adwpreferencespage {{
+    background: transparent;
+}}
+
+window.pee-app-window preferencesgroup {{
+    margin-bottom: 4px;
+}}
+
 window.pee-app-window .navigation-sidebar {{
     background-color: rgba(10, 12, 20, 0.54);
     border-right: 1px solid rgba(255, 255, 255, 0.10);
@@ -100,6 +110,11 @@ window.pee-app-window .navigation-sidebar row.pee-sidebar-header:hover {{
 window.pee-app-window switch:checked {{
     background-color: {accent};
     box-shadow: 0 0 12px {acc_32};
+}}
+
+/* ── Adwaita Row Anti-Overlap: subtitles ellipsize, controls stay compact ── */
+window.pee-app-window row.activatable .subtitle {{
+    font-size: 11px;
 }}
 
 .pee-quick-tile {{
@@ -190,10 +205,18 @@ window.pee-app-window button.suggested-action:hover {{
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 8px 22px rgba(0, 0, 0, 0.22);
 }}
 
-.pee-avatar {{
+/* Circular avatar frame: always square+round, image COVER-crops inside */
+.pee-avatar-frame {{
+    min-width: 84px;
+    min-height: 84px;
     border-radius: 9999px;
     border: 2.5px solid rgba(255, 255, 255, 0.38);
+    background-color: rgba(255, 255, 255, 0.06);
     box-shadow: 0 0 0 4px {acc_22}, 0 10px 26px rgba(0, 0, 0, 0.42);
+}}
+
+.pee-avatar {{
+    border-radius: 9999px;
 }}
 
 .pee-wp-thumb {{
@@ -405,22 +428,22 @@ window.pee-app-window button.suggested-action:hover {{
 
 /* ── Liquid Glass Spotlight Launcher Overlay (Super + D) ──────────────────── */
 .launcher-backdrop {{
-    background-color: rgba(6, 8, 14, 0.34);
+    background-color: rgba(6, 8, 14, 0.30);
 }}
 
 .launcher-card {{
     background-color: rgba(16, 20, 32, 0.68);
     background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.03) 48%, rgba(255, 255, 255, 0.07) 100%);
     border: 1px solid rgba(255, 255, 255, 0.24);
-    border-radius: 26px;
+    border-radius: 24px;
     box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.36), inset 0 -1px 0 rgba(255, 255, 255, 0.08), 0 30px 76px rgba(0, 0, 0, 0.56);
     color: #f4f7fe;
 }}
 
 .launcher-search {{
-    font-size: 16px;
-    padding: 11px 16px;
-    border-radius: 9999px;
+    font-size: 15px;
+    padding: 10px 16px;
+    border-radius: 14px;
     background-color: rgba(255, 255, 255, 0.09);
     border: 1px solid rgba(255, 255, 255, 0.18);
     color: #ffffff;
@@ -445,8 +468,8 @@ window.pee-app-window button.suggested-action:hover {{
     color: #bcc6e2;
     border: none;
     border-radius: 9999px;
-    padding: 6px 12px;
-    font-size: 12.5px;
+    padding: 5px 12px;
+    font-size: 12px;
     font-weight: 600;
     transition: all 140ms ease;
 }}
@@ -469,8 +492,8 @@ window.pee-app-window button.suggested-action:hover {{
 }}
 
 .launcher-list > row {{
-    border-radius: 14px;
-    margin: 2px 2px;
+    border-radius: 12px;
+    margin: 1px 2px;
     padding: 2px 5px;
     border: 1px solid transparent;
     border-left: 3px solid transparent;
@@ -492,6 +515,20 @@ window.pee-app-window button.suggested-action:hover {{
 .launcher-calc-row {{
     background-color: rgba(166, 227, 161, 0.16);
     border-left: 3px solid #a6e3a1;
+}}
+
+.launcher-filter-pill {{
+    border-radius: 9999px;
+    padding: 3px 12px;
+    font-size: 11.5px;
+    font-weight: 600;
+}}
+
+/* Row icon container: keeps app icons visually aligned even with 1px borders */
+.launcher-row-icon {{
+    border-radius: 10px;
+    background-color: rgba(255, 255, 255, 0.07);
+    padding: 4px;
 }}
 
 /* ── Liquid Glass Floating Dock ───────────────────────────────────────────── */

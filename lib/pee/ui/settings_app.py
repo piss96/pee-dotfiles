@@ -205,9 +205,11 @@ class PeeSettingsApp(Adw.Application):
         content_hdr.pack_end(status_lbl)
         content_toolbar.add_top_bar(content_hdr)
 
+        # Crossfade with a gentle slide gives page switches a modern feel and
+        # keeps navigation context while still reading as a single surface
         stack = Gtk.Stack()
-        stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        stack.set_transition_duration(200)
+        stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        stack.set_transition_duration(220)
 
         builders = {
             "home": lambda: build_home_page(self.settings, mark_dirty, notify_toast, win, on_accent_change=preview_accent),

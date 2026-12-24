@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import signal
 import shutil
 import subprocess
@@ -128,12 +129,21 @@ def run_matugen_if_enabled(image_path: str, settings: dict) -> None:
         return
     if not image_path or not Path(image_path).exists() or not shutil.which("matugen"):
         return
-    # Run matugen then hot-reload Hyprland, Waybar, and Kitty so Material You updates immediately
+    img = shlex.quote(str(image_path))
+    # 1. Regenerate all matugen templates (waybar CSS, Hyprland Lua, Kitty conf)
+    # 2. Reload each consumer live so the palette changes instantly — no reboot:
+    #    - Hyprland: `hyprctl reload` re-reads colors-matugen.lua (borders)
+    #    - Waybar: `killall -SIGUSR2 waybar` makes waybar re-open its CSS (reload_style_on_change
+    #      only watches on its own file-write events in some versions; the signal forces it)
+    #    - Kitty: SIGUSR1 makes it re-read colors-matugen.conf
+    # --prefer darkness: matugen aborts in non-interactive contexts when the wallpaper
+    # yields multiple candidate colors, which silently killed auto-theming before.
     cmd = (
-        f'matugen image "{image_path}" >/dev/null 2>&1 && '
-        '(hyprctl reload >/dev/null 2>&1 || true) && '
-        '(pkill -SIGUSR2 -x waybar >/dev/null 2>&1 || true) && '
-        '(pkill -SIGUSR1 -x kitty >/dev/null 2>&1 || true)'
+        f'matugen image {img} --prefer darkness >/dev/null 2>&1 && '
+        '(hyprctl reload >/dev/null 2>&1 || true); '
+        'pkill -SIGUSR2 -x waybar >/dev/null 2>&1 || true; '
+        'pkill -SIGUSR1 -x kitty >/dev/null 2>&1 || true; '
+        'exit 0'
     )
     subprocess.Popen(
         ["bash", "-c", cmd],

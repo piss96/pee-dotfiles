@@ -27,7 +27,7 @@ def build_dock_page(
         description="Custom low-RAM GTK4 layer-shell dock. You can also drag apps, shortcuts, or clipboard items directly onto the live dock and hold-and-drag to rearrange.",
     )
 
-    en_sw = Adw.SwitchRow(title="Enable Dock", active=bool(dock.get("enabled", True)))
+    en_sw = Adw.SwitchRow(title="Enable Dock", active=bool(dock.get("enabled", False)))
     en_sw.connect("notify::active", lambda r, *_: (dock.__setitem__("enabled", r.get_active()), mark_dirty()))
     beh_group.add(en_sw)
 

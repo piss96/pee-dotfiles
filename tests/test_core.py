@@ -87,6 +87,7 @@ class TestPeeDotfilesCore(unittest.TestCase):
             settings["home"]["window_inactive_opacity"] = 0.84
             settings["home"]["kitty_opacity"] = 0.74
             settings["home"]["accent_color"] = "#cba6f7"
+            settings["home"]["auto_theme_matugen"] = False
             look_custom = gen.generate_hypr_look(settings).read_text(encoding="utf-8")
             self.assertIn("size = 9", look_custom)
             self.assertIn("passes = 3", look_custom)
