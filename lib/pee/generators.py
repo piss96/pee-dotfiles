@@ -563,7 +563,7 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
     config_obj: dict[str, Any] = {
         "layer": "top",
         "position": position,
-        "spacing": 5 if not is_vertical else 4,
+        "spacing": 8 if not is_vertical else 4,
         "margin-top": m_top,
         "margin-bottom": m_bottom,
         "margin-left": m_left,
@@ -741,9 +741,9 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
         config_obj["height"] = max(height, 34) if stacked_weather_clock else height
 
     bg_rgba = _hex_to_rgba("#12131c", transparency)
-    pill_rgba = f"rgba(255, 255, 255, {min(0.14, max(0.05, transparency * 0.12)):.2f})"
+    pill_rgba = f"rgba(255, 255, 255, {min(0.12, max(0.05, transparency * 0.10)):.2f})"
     pill_hover = "rgba(255, 255, 255, 0.16)"
-    border_rgba = "rgba(255, 255, 255, 0.18)"
+    border_rgba = "rgba(255, 255, 255, 0.14)"
     acc_glow = _hex_to_rgba(accent, 0.40)
     acc_soft = _hex_to_rgba(accent, 0.20)
     radius = "16px" if is_float else "0px"
@@ -760,10 +760,10 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
         else "box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);"
     )
 
-    pill_margin = "2px 3px" if is_vertical else "3px 2px"
-    pill_padding = "4px 2px" if is_vertical else "0 10px"
-    ws_margin = "3px 3px" if is_vertical else "3px 3px"
-    ws_btn_pad = "3px 2px" if is_vertical else "0 7px"
+    pill_margin = "3px 4px"
+    pill_padding = "0 10px"
+    ws_margin = "3px 4px"
+    ws_btn_pad = "0 7px"
 
     matugen_import = ""
     # When matugen auto-theming is ON, the imported colors-matugen.css overrides
@@ -780,6 +780,78 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
     font-weight: 500;
     min-height: 0;
     min-width: 0;
+}}
+
+/* Nerd Font glyphs carry taller metrics than Inter; normalizing line-height
+   inside every module label keeps icons and text on one shared centerline. */
+#clock,
+#mpris,
+#tray,
+#wireplumber,
+#network,
+#bluetooth,
+#battery,
+#power-profiles-daemon,
+#cpu,
+#memory,
+#window,
+#custom-search,
+#custom-settings,
+#custom-keyboard,
+#custom-gpu,
+#custom-weather,
+#custom-cava,
+#custom-nightlight,
+#custom-notification,
+#custom-power,
+#workspaces button,
+#weather-clock #clock,
+#weather-clock #custom-weather {{
+    font-weight: 500;
+}}
+
+#clock label,
+#mpris label,
+#wireplumber label,
+#network label,
+#bluetooth label,
+#battery label,
+#power-profiles-daemon label,
+#cpu label,
+#memory label,
+#window label,
+#custom-search label,
+#custom-settings label,
+#custom-keyboard label,
+#custom-gpu label,
+#custom-weather label,
+#custom-cava label,
+#custom-nightlight label,
+#custom-notification label,
+#custom-power label,
+#tray label,
+#workspaces button label,
+#weather-clock #clock label,
+#weather-clock #custom-weather label {{
+    padding-top: 0px;
+    padding-bottom: 0px;
+    margin-top: 0px;
+    margin-bottom: 0px;
+}}
+
+/* Icon-bearing modules get a slightly larger glyph so they optically center
+   with the text beside them, matching serpantinum's pill faces. */
+#wireplumber,
+#network,
+#bluetooth,
+#battery,
+#power-profiles-daemon,
+#custom-notification,
+#custom-search,
+#custom-settings,
+#custom-power,
+#custom-keyboard {{
+    font-size: 12.5px;
 }}
 
 window#waybar {{
