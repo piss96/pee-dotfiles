@@ -1,4 +1,4 @@
-"""About page: Hero Device Dashboard, Live Resource Gauges, System Specs (with conditional laptop Battery), Doctor, Backup/Rollback, and Credits."""
+"""About page: Clean Device Hero, Live Meters, 2-Column Hardware Grid, and Collapsible Maintenance & Credits."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from ...backup import create_backup, get_repo_head, list_backups, restore_backup
 from ...generators import apply_all
 from ...settings import load_settings
 from ...sysinfo import get_system_specs
+from ..widgets import add_row_icon, esc
 
 
 def _make_meter_tile(title: str, headline: str, detail: str, fraction: float, badge_text: str = "") -> Gtk.Box:
@@ -51,30 +52,46 @@ def _make_meter_tile(title: str, headline: str, detail: str, fraction: float, ba
     return card
 
 
+def _make_spec_cell(label: str, value: str) -> Gtk.Box:
+    cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    cell.add_css_class("pee-spec-cell")
+    cell.set_hexpand(True)
+    k = Gtk.Label(label=label, xalign=0)
+    k.add_css_class("dim-label")
+    v = Gtk.Label(label=value, xalign=0)
+    v.add_css_class("heading")
+    v.set_ellipsize(3)
+    v.set_tooltip_text(value)
+    cell.append(k)
+    cell.append(v)
+    return cell
+
+
 def build_about_page(
     settings: dict[str, Any],
     mark_dirty: Callable[[], None],
     notify_toast: Callable[[str], None],
     window: Gtk.Window,
 ) -> Gtk.Widget:
+    _ = (settings, mark_dirty, window)
     page = Adw.PreferencesPage(title="About", icon_name="help-about-symbolic")
     specs = get_system_specs()
     mem = specs["memory"]
     sto = specs["storage"]
     bat = specs.get("battery")
 
-    # ── 0. Hero Device & Live Resource Gauges ─────────────────────────────────
+    # ── 1. Device Hero & Live Resource Gauges ─────────────────────────────────
     hero_group = Adw.PreferencesGroup()
-    hero_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    hero_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
 
-    hero_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+    hero_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
     hero_card.add_css_class("pee-hero-card")
 
     ico = Gtk.Image.new_from_icon_name("computer-symbolic")
-    ico.set_pixel_size(48)
+    ico.set_pixel_size(42)
     hero_card.append(ico)
 
-    hero_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    hero_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
     hero_txt.set_hexpand(True)
     h_title = Gtk.Label(label=specs["model"], xalign=0)
     h_title.add_css_class("title-2")
@@ -86,7 +103,7 @@ def build_about_page(
     hero_txt.append(h_sub)
     hero_card.append(hero_txt)
 
-    ver_badge = Gtk.Label(label=f"pee-dotfiles v{__version__}")
+    ver_badge = Gtk.Label(label=f"v{__version__}")
     ver_badge.add_css_class("pee-brand-pill")
     ver_badge.set_valign(Gtk.Align.CENTER)
     hero_card.append(ver_badge)
@@ -110,19 +127,20 @@ def build_about_page(
     sto_pct = float(sto.get("percent", 0))
     meters_row.append(
         _make_meter_tile(
-            "Storage (/)",
+            "Storage",
             f"{sto['used_gb']} / {sto['total_gb']} GB",
             f"{sto_pct}% used",
             sto_pct / 100.0,
         )
     )
 
-    # Battery tile ONLY shown on laptops with a detected battery
     if bat is not None:
         cap = int(bat.get("capacity", 0))
         b_detail = str(bat.get("status", "Unknown"))
         if bat.get("health_percent") is not None:
             b_detail += f" • Health {bat['health_percent']}%"
+        if bat.get("cycles") is not None:
+            b_detail += f" • {bat['cycles']} cycles"
         meters_row.append(
             _make_meter_tile(
                 "Battery",
@@ -134,45 +152,30 @@ def build_about_page(
         )
 
     hero_wrap.append(meters_row)
+
+    # Compact 2-column Hardware Grid (no redundant repetition of Memory/Storage/Battery!)
+    hw_grid = Gtk.Grid()
+    hw_grid.set_column_spacing(10)
+    hw_grid.set_row_spacing(10)
+    hw_grid.set_column_homogeneous(True)
+    hw_items = [
+        ("Processor", specs["cpu"]),
+        ("Graphics", specs["gpu"]),
+        ("Operating System", f"{specs['distro']} ({specs['os']})"),
+        ("Dotfiles Build", f"{__repo__} • {get_repo_head()}"),
+    ]
+    for idx, (label, val) in enumerate(hw_items):
+        hw_grid.attach(_make_spec_cell(label, val), idx % 2, idx // 2, 1, 1)
+    hero_wrap.append(hw_grid)
+
     hero_group.add(hero_wrap)
     page.add(hero_group)
 
-    # ── 1. Detailed Hardware Specifications ───────────────────────────────────
-    specs_group = Adw.PreferencesGroup(title="System Specifications")
-    rows: list[tuple[str, str]] = [
-        ("OS", specs["os"]),
-        ("Distro", specs["distro"]),
-        ("User", specs["user"]),
-        ("Device Model", specs["model"]),
-        ("CPU", specs["cpu"]),
-        ("GPU", specs["gpu"]),
-        ("Storage (/)", f"{sto['used_gb']} GB / {sto['total_gb']} GB ({sto['percent']}% used)"),
-        (
-            "Memory",
-            f"{mem['used_gb']} GB / {mem['total_gb']} GB" + ("  •  ZRAM Active" if mem["zram_active"] else ""),
-        ),
-    ]
-    if bat is not None:
-        bat_desc = f"{bat['capacity']}% ({bat['status']})"
-        if bat.get("health_percent") is not None:
-            bat_desc += f"  •  Health: {bat['health_percent']}%"
-        if bat.get("cycles") is not None:
-            bat_desc += f"  •  Cycles: {bat['cycles']}"
-        rows.append(("Battery Life & Health", bat_desc))
+    # ── 2. Maintenance & Credits (Tidy Collapsible Drawers) ───────────────────
+    maint_group = Adw.PreferencesGroup(title="Maintenance &amp; Credits")
 
-    for title, value in rows:
-        r = Adw.ActionRow(title=title, subtitle=value)
-        r.add_css_class("property")
-        specs_group.add(r)
-    page.add(specs_group)
-
-    # ── 2. Dotfiles Maintenance: Updates, Doctor Health Check & Rollback ──────
-    maint_group = Adw.PreferencesGroup(
-        title="pee-dotfiles Maintenance",
-        description=f"Version {__version__} • Commit {get_repo_head()} • {__repo__}",
-    )
-
-    upd_row = Adw.ActionRow(title="GitHub Updates", subtitle=f"Repository: {__repo_url__}")
+    upd_row = Adw.ActionRow(title="Check for Updates", subtitle=esc(__repo_url__))
+    add_row_icon(upd_row, "software-update-available-symbolic", accent=True)
     upd_btn = Gtk.Button(label="Check Updates")
     upd_btn.add_css_class("suggested-action")
     upd_btn.set_valign(Gtk.Align.CENTER)
@@ -183,16 +186,17 @@ def build_about_page(
     upd_row.add_suffix(upd_btn)
     maint_group.add(upd_row)
 
-    # Color-coded Doctor Health Check
+    # Doctor Health Check (collapsed by default)
     doc_results = run_doctor()
     ok_cnt = sum(1 for c in doc_results if c["status"] == "ok")
     err_cnt = sum(1 for c in doc_results if c["status"] == "error")
     doc_exp = Adw.ExpanderRow(
-        title="Doctor (Health Check)",
-        subtitle=f"{ok_cnt}/{len(doc_results)} checks passing" + (f" • {err_cnt} core missing" if err_cnt else " • All core healthy"),
+        title="System Health Check (Doctor)",
+        subtitle=f"{ok_cnt}/{len(doc_results)} passing" + (f" • {err_cnt} core missing" if err_cnt else " • All core ready"),
     )
+    add_row_icon(doc_exp, "emblem-ok-symbolic")
     for chk in doc_results:
-        row = Adw.ActionRow(title=chk["name"], subtitle=f"{chk['category']} — {chk['detail']}")
+        row = Adw.ActionRow(title=esc(chk["name"]), subtitle=esc(f"{chk['category']} — {chk['detail']}"))
         badge = Gtk.Label(label={"ok": "OK", "warn": "OPTIONAL", "error": "MISSING"}.get(chk["status"], "?"))
         badge.add_css_class("pee-badge")
         badge.add_css_class({"ok": "pee-badge-live", "warn": "pee-badge-warn", "error": "pee-badge-err"}.get(chk["status"], ""))
@@ -201,26 +205,40 @@ def build_about_page(
         doc_exp.add_row(row)
     maint_group.add(doc_exp)
 
-    # Backup & Rollback
-    bak_row = Adw.ActionRow(title="Config Snapshots & Rollback", subtitle="Auto-created before every install or GitHub update")
-    bak_btn = Gtk.Button(label="Backup Now")
-    bak_btn.set_valign(Gtk.Align.CENTER)
+    # Config Snapshots & Rollback (collapsed by default)
+    snaps_exp = Adw.ExpanderRow(
+        title="Backups &amp; Rollback",
+        subtitle=f"{len(list_backups())} snapshots available",
+    )
+    add_row_icon(snaps_exp, "document-revert-symbolic")
+
+    snaps_holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    snaps_holder.set_margin_top(8)
+    snaps_holder.set_margin_bottom(8)
+    snaps_holder.set_margin_start(12)
+    snaps_holder.set_margin_end(12)
+
+    bak_btn = Gtk.Button(label="Create Snapshot Now")
+    bak_btn.set_halign(Gtk.Align.START)
+    snaps_holder.append(bak_btn)
 
     snaps_list = Gtk.ListBox()
     snaps_list.set_selection_mode(Gtk.SelectionMode.NONE)
     snaps_list.add_css_class("boxed-list")
+    snaps_holder.append(snaps_list)
 
     def rebuild_snaps() -> None:
         while (child := snaps_list.get_first_child()) is not None:
             snaps_list.remove(child)
         snaps = list_backups()
+        snaps_exp.set_subtitle(f"{len(snaps)} snapshots available")
         if not snaps:
-            snaps_list.append(Adw.ActionRow(title="No snapshots yet", subtitle="Click 'Backup Now' to create a rollback point."))
+            snaps_list.append(Adw.ActionRow(title="No snapshots yet", subtitle="Click Create Snapshot Now to save a restore point."))
             return
         for s in snaps[:6]:
             sr = Adw.ActionRow(
-                title=s["name"],
-                subtitle=f"Commit {s.get('repo_commit', '?')} • {', '.join(s.get('items', []))}",
+                title=esc(s["name"]),
+                subtitle=esc(f"Commit {s.get('repo_commit', '?')} • {', '.join(s.get('items', []))}"),
             )
             rb = Gtk.Button(label="Restore")
             rb.add_css_class("destructive-action")
@@ -242,32 +260,37 @@ def build_about_page(
         notify_toast(f"Backup created: {snap.name}")
 
     bak_btn.connect("clicked", on_backup_now)
-    bak_row.add_suffix(bak_btn)
-    maint_group.add(bak_row)
     rebuild_snaps()
-    maint_group.add(snaps_list)
-    page.add(maint_group)
 
-    # ── 3. Credits ────────────────────────────────────────────────────────────
-    cred_group = Adw.PreferencesGroup(title="Credits")
-    cred_group.add(
+    snaps_row = Gtk.ListBoxRow()
+    snaps_row.set_selectable(False)
+    snaps_row.set_activatable(False)
+    snaps_row.set_child(snaps_holder)
+    snaps_exp.add_row(snaps_row)
+    maint_group.add(snaps_exp)
+
+    # Credits (collapsed by default)
+    cred_exp = Adw.ExpanderRow(title="Credits &amp; License", subtitle="Created by Pee (piss96) • MIT License")
+    add_row_icon(cred_exp, "emblem-favorite-symbolic")
+    cred_exp.add_row(
         Adw.ActionRow(
             title="Created by Pee (piss96)",
-            subtitle="pee-dotfiles — Clean, minimalist, daily-driver Hyprland dotfiles for Arch-based Linux.",
+            subtitle="pee-dotfiles — Minimalist, daily-driver Hyprland dotfiles for Arch Linux.",
         )
     )
-    cred_group.add(
+    cred_exp.add_row(
         Adw.ActionRow(
             title="Open-Source Ecosystem",
-            subtitle="Hyprland, Waybar, GTK4 & Libadwaita, gtk4-layer-shell, awww / swww, linux-wallpaperengine, SwayNC, Hyprlock, Hyprsunset, Cava, Matugen, grim/slurp, gpu-screen-recorder, cliphist, fcitx5-bamboo, Papirus Icons, Wine/UMU/DXVK, and CachyOS tuning.",
+            subtitle="Hyprland, Waybar, GTK4 &amp; Libadwaita, awww, linux-wallpaperengine, SwayNC, Hyprlock, Hyprsunset, Cava, Matugen, grim/slurp, gpu-screen-recorder, cliphist, fcitx5-bamboo, Wine/UMU/DXVK &amp; CachyOS.",
         )
     )
-    cred_group.add(
+    cred_exp.add_row(
         Adw.ActionRow(
             title="License",
             subtitle="MIT License — Free to customize, share, and contribute.",
         )
     )
-    page.add(cred_group)
+    maint_group.add(cred_exp)
 
+    page.add(maint_group)
     return page

@@ -1,4 +1,4 @@
-"""Dock settings page: On/Off, Floating/Edge, Autohide, Animations, and Drag/Reorder Items."""
+"""Dock settings page: Clean master switch with conditional reveal for Dock Behavior & Pinned Apps."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # type: ignore
 
+from ..widgets import add_row_icon, make_empty_state, make_segmented_control, make_slider_row
+
 
 def build_dock_page(
     settings: dict[str, Any],
@@ -18,77 +20,112 @@ def build_dock_page(
     notify_toast: Callable[[str], None],
     window: Gtk.Window,
 ) -> Gtk.Widget:
-    page = Adw.PreferencesPage(title="Dock", icon_name="view-grid-symbolic")
+    _ = (notify_toast, window)
+    page = Adw.PreferencesPage(title="Dock", icon_name="view-app-grid-symbolic")
     dock = settings["dock"]
+    is_on = bool(dock.get("enabled", False))
 
-    # ── 1. Dock Behavior ──────────────────────────────────────────────────────
-    beh_group = Adw.PreferencesGroup(
-        title="Dock Behavior",
-        description="Custom low-RAM GTK4 layer-shell dock. You can also drag apps, shortcuts, or clipboard items directly onto the live dock and hold-and-drag to rearrange.",
+    # ── Master Toggle ─────────────────────────────────────────────────────────
+    master_group = Adw.PreferencesGroup()
+    en_sw = Adw.SwitchRow(
+        title="Enable Dock",
+        subtitle="Optional floating app dock — off by default for a clean workspace",
+        active=is_on,
     )
+    add_row_icon(en_sw, "view-app-grid-symbolic", accent=True)
+    master_group.add(en_sw)
+    page.add(master_group)
 
-    en_sw = Adw.SwitchRow(title="Enable Dock", active=bool(dock.get("enabled", False)))
-    en_sw.connect("notify::active", lambda r, *_: (dock.__setitem__("enabled", r.get_active()), mark_dirty()))
-    beh_group.add(en_sw)
+    # ── Calm Empty State (shown only when Dock is OFF) ────────────────────────
+    empty_group = Adw.PreferencesGroup()
+    empty_group.add(
+        make_empty_state(
+            "view-app-grid-symbolic",
+            "Dock is turned off",
+            "Turn on Enable Dock above to customize position, glass opacity, hover animations, and pinned items.",
+        )
+    )
+    empty_group.set_visible(not is_on)
+    page.add(empty_group)
+
+    # ── Behavior Group (shown only when Dock is ON) ───────────────────────────
+    beh_group = Adw.PreferencesGroup(title="Layout &amp; Behavior")
+
+    pos_row = Adw.ActionRow(title="Position")
+    add_row_icon(pos_row, "view-continuous-symbolic")
+    pos_seg = make_segmented_control(
+        [("bottom", "Bottom"), ("left", "Left"), ("right", "Right")],
+        str(dock.get("position", "bottom")),
+        lambda val: (dock.__setitem__("position", val), mark_dirty()),
+        compact=True,
+    )
+    pos_row.add_suffix(pos_seg)
+    beh_group.add(pos_row)
 
     float_sw = Adw.SwitchRow(
-        title="Floating Dock",
-        subtitle="Rounded floating pill vs docked flush against the screen edge",
+        title="Floating Pill",
+        subtitle="Rounded capsule slightly lifted from the screen edge",
         active=bool(dock.get("floating", True)),
     )
+    add_row_icon(float_sw, "view-restore-symbolic")
     float_sw.connect("notify::active", lambda r, *_: (dock.__setitem__("floating", r.get_active()), mark_dirty()))
     beh_group.add(float_sw)
 
     auto_sw = Adw.SwitchRow(
-        title="Autohide Dock",
-        subtitle="Hides automatically until your cursor touches the dock edge",
+        title="Auto-Hide",
+        subtitle="Slides away until your cursor reaches the dock edge",
         active=bool(dock.get("autohide", False)),
     )
+    add_row_icon(auto_sw, "view-conceal-symbolic")
     auto_sw.connect("notify::active", lambda r, *_: (dock.__setitem__("autohide", r.get_active()), mark_dirty()))
     beh_group.add(auto_sw)
 
-    pos_vals = ["bottom", "left", "right"]
-    pos_row = Adw.ComboRow(title="Screen Position", model=Gtk.StringList.new(["Bottom", "Left", "Right"]))
-    cur_pos = str(dock.get("position", "bottom"))
-    pos_row.set_selected(pos_vals.index(cur_pos) if cur_pos in pos_vals else 0)
-    pos_row.connect("notify::selected", lambda r, *_: (dock.__setitem__("position", pos_vals[r.get_selected()]), mark_dirty()))
-    beh_group.add(pos_row)
-
-    size_adj = Gtk.Adjustment(value=int(dock.get("icon_size", 42)), lower=28, upper=72, step_increment=2)
-    size_row = Adw.SpinRow(title="Icon Size (px)", adjustment=size_adj)
-    size_row.connect("notify::value", lambda r, *_: (dock.__setitem__("icon_size", int(r.get_value())), mark_dirty()))
-    beh_group.add(size_row)
-
-    dock_alpha_row = Adw.ActionRow(title="Dock Background Opacity", subtitle="Lower = more transparent obsidian glass")
-    dock_alpha_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 1.0, 0.05)
-    dock_alpha_scale.set_size_request(145, -1)
-    dock_alpha_scale.set_digits(2)
-    dock_alpha_scale.set_draw_value(True)
-    dock_alpha_scale.set_valign(Gtk.Align.CENTER)
-    dock_alpha_scale.set_value(float(dock.get("transparency", 0.58)))
-    dock_alpha_scale.connect("value-changed", lambda s: (dock.__setitem__("transparency", round(s.get_value(), 2)), mark_dirty()))
-    dock_alpha_row.add_suffix(dock_alpha_scale)
-    beh_group.add(dock_alpha_row)
-
-    hover_sw = Adw.SwitchRow(
-        title="Hover Lift & Scale Animation",
-        active=bool(dock.get("hover_animation", True)),
+    beh_group.add(
+        make_slider_row(
+            "Icon Size",
+            "",
+            28,
+            72,
+            2,
+            int(dock.get("icon_size", 42)),
+            lambda v: (dock.__setitem__("icon_size", int(round(v))), mark_dirty()),
+            fmt=lambda v: f"{int(round(v))} px",
+            icon_name="zoom-in-symbolic",
+        )
     )
+
+    beh_group.add(
+        make_slider_row(
+            "Background Opacity",
+            "",
+            0.25,
+            1.0,
+            0.05,
+            float(dock.get("transparency", 0.58)),
+            lambda v: (dock.__setitem__("transparency", round(v, 2)), mark_dirty()),
+            fmt=lambda v: f"{int(round(v * 100))}%",
+            icon_name="preferences-color-symbolic",
+        )
+    )
+
+    anim_exp = Adw.ExpanderRow(title="Animations", subtitle="Hover zoom and click bounce feedback")
+    add_row_icon(anim_exp, "media-playback-start-symbolic")
+    hover_sw = Adw.SwitchRow(title="Hover Lift &amp; Scale", active=bool(dock.get("hover_animation", True)))
     hover_sw.connect("notify::active", lambda r, *_: (dock.__setitem__("hover_animation", r.get_active()), mark_dirty()))
-    beh_group.add(hover_sw)
+    anim_exp.add_row(hover_sw)
 
-    click_sw = Adw.SwitchRow(
-        title="Click Bounce Animation",
-        active=bool(dock.get("click_animation", True)),
-    )
+    click_sw = Adw.SwitchRow(title="Click Bounce", active=bool(dock.get("click_animation", True)))
     click_sw.connect("notify::active", lambda r, *_: (dock.__setitem__("click_animation", r.get_active()), mark_dirty()))
-    beh_group.add(click_sw)
+    anim_exp.add_row(click_sw)
+    beh_group.add(anim_exp)
+
+    beh_group.set_visible(is_on)
     page.add(beh_group)
 
-    # ── 2. Dock Items (Apps, Clipboard History, Custom Shortcuts) ─────────────
+    # ── Pinned Dock Items (shown only when Dock is ON) ────────────────────────
     items_group = Adw.PreferencesGroup(
-        title="Pinned Dock Items",
-        description="The dock automatically expands as items are added. Reorder here or hold-and-drag directly on the dock.",
+        title="Pinned Items",
+        description="You can also hold and drag icons directly on the live dock to reorder.",
     )
     items_list = Gtk.ListBox()
     items_list.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -101,11 +138,11 @@ def build_dock_page(
         for idx, item in enumerate(items):
             row = Adw.ActionRow(
                 title=str(item.get("name", "Item")),
-                subtitle=f"[{item.get('type', 'app')}]  {item.get('exec', '')}",
+                subtitle=str(item.get("exec", "")),
             )
             row.add_prefix(Gtk.Image.new_from_icon_name(str(item.get("icon", "application-x-executable"))))
 
-            up_btn = Gtk.Button(icon_name="go-up-symbolic", tooltip_text="Move Left/Up")
+            up_btn = Gtk.Button(icon_name="go-up-symbolic", tooltip_text="Move Up")
             up_btn.add_css_class("flat")
             up_btn.set_valign(Gtk.Align.CENTER)
             up_btn.set_sensitive(idx > 0)
@@ -120,7 +157,7 @@ def build_dock_page(
                     rebuild_items()
 
             up_btn.connect("clicked", lambda _b, i=idx: move(i, -1))
-            dn_btn = Gtk.Button(icon_name="go-down-symbolic", tooltip_text="Move Right/Down")
+            dn_btn = Gtk.Button(icon_name="go-down-symbolic", tooltip_text="Move Down")
             dn_btn.add_css_class("flat")
             dn_btn.set_valign(Gtk.Align.CENTER)
             dn_btn.set_sensitive(idx < len(items) - 1)
@@ -147,10 +184,9 @@ def build_dock_page(
     rebuild_items()
     items_group.add(items_list)
 
-    # Add custom shortcut / app / clipboard widget form
     add_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     add_box.set_margin_top(10)
-    name_e = Gtk.Entry(placeholder_text="Label (e.g. Firefox)")
+    name_e = Gtk.Entry(placeholder_text="Name (e.g. Firefox)")
     exec_e = Gtk.Entry(placeholder_text="Command (e.g. firefox)")
     exec_e.set_hexpand(True)
     kind_dd = Gtk.DropDown.new_from_strings(["app", "shortcut", "clipboard"])
@@ -178,6 +214,16 @@ def build_dock_page(
     add_box.append(kind_dd)
     add_box.append(add_btn)
     items_group.add(add_box)
+    items_group.set_visible(is_on)
     page.add(items_group)
 
+    def on_toggle_dock(row: Adw.SwitchRow, _p: Any) -> None:
+        active = row.get_active()
+        dock["enabled"] = active
+        empty_group.set_visible(not active)
+        beh_group.set_visible(active)
+        items_group.set_visible(active)
+        mark_dirty()
+
+    en_sw.connect("notify::active", on_toggle_dock)
     return page

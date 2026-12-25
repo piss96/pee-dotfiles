@@ -1,4 +1,4 @@
-"""Integrated Package Manager page: Official Arch Repos (pacman), AUR (yay/paru), and Flatpak."""
+"""Software page: Clean Arch / AUR / Flatpak package search with pill source filter & on-demand output."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from ...pkg_manager import (
     list_installed_packages,
     search_packages,
 )
+from ..widgets import esc, make_empty_state, make_segmented_control
 
 
 def build_software_page(
@@ -29,59 +30,96 @@ def build_software_page(
     notify_toast: Callable[[str], None],
     window: Gtk.Window,
 ) -> Gtk.Widget:
+    _ = (settings, mark_dirty, window)
     page = Adw.PreferencesPage(title="Software", icon_name="system-software-install-symbolic")
     sources = get_available_sources()
+    cur_source = ["all"]
 
-    # ── 1. Search & Source Filter Bar ─────────────────────────────────────────
-    ctrl_group = Adw.PreferencesGroup(
-        title="Integrated Package Manager",
-        description="Search, install, remove, and update software across Arch Repos, AUR (yay/paru), and Flatpak.",
-    )
+    # ── 1. Search & Source Filter ─────────────────────────────────────────────
+    ctrl_group = Adw.PreferencesGroup()
 
-    badges = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    for src_name, ok in (("Arch Repos (pacman)", sources["arch"]), ("AUR (yay/paru)", sources["aur"]), ("Flatpak", sources["flatpak"])):
-        b = Gtk.Label(label=f"{'✓' if ok else '✗'} {src_name}")
-        b.add_css_class("pee-badge")
-        b.add_css_class("pee-badge-live" if ok else "pee-badge-warn")
-        badges.append(b)
-    ctrl_group.add(badges)
+    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    card.add_css_class("pee-card")
 
     search_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    search_bar.set_margin_top(10)
     query_entry = Gtk.SearchEntry(placeholder_text="Search Arch, AUR, or Flatpak (e.g. firefox, vlc, obs)...")
     query_entry.set_hexpand(True)
 
-    src_vals = ["all", "arch", "aur", "flatpak"]
-    src_dd = Gtk.DropDown.new_from_strings(["All Sources", "Arch Repos", "AUR", "Flatpak"])
-
     search_btn = Gtk.Button(label="Search")
     search_btn.add_css_class("suggested-action")
+    search_bar.append(query_entry)
+    search_bar.append(search_btn)
+    card.append(search_bar)
+
+    filter_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    src_seg = make_segmented_control(
+        [("all", "All"), ("arch", "Arch"), ("aur", "AUR"), ("flatpak", "Flatpak")],
+        "all",
+        lambda val: cur_source.__setitem__(0, val),
+        compact=True,
+    )
+    spacer = Gtk.Box()
+    spacer.set_hexpand(True)
+
     installed_btn = Gtk.Button(label="Installed")
     update_btn = Gtk.Button(label="Update All")
+    filter_bar.append(src_seg)
+    filter_bar.append(spacer)
+    filter_bar.append(installed_btn)
+    filter_bar.append(update_btn)
+    card.append(filter_bar)
 
-    search_bar.append(query_entry)
-    search_bar.append(src_dd)
-    search_bar.append(search_btn)
-    search_bar.append(installed_btn)
-    search_bar.append(update_btn)
-    ctrl_group.add(search_bar)
+    active_sources = [lbl for lbl, ok in (("Arch", sources["arch"]), ("AUR", sources["aur"]), ("Flatpak", sources["flatpak"])) if ok]
+    src_hint = Gtk.Label(label="Available sources: " + (", ".join(active_sources) if active_sources else "None detected"), xalign=0)
+    src_hint.add_css_class("dim-label")
+    card.append(src_hint)
+
+    ctrl_group.add(card)
     page.add(ctrl_group)
 
-    # ── 2. Results List & Live Output Drawer ──────────────────────────────────
+    # ── 2. Results & On-Demand Console Drawer ─────────────────────────────────
     res_group = Adw.PreferencesGroup(title="Packages")
+
+    empty_res = make_empty_state(
+        "system-software-install-symbolic",
+        "Search or browse installed software",
+        "Type a package name above and press Enter, or click Installed to manage packages.",
+    )
     res_list = Gtk.ListBox()
     res_list.set_selection_mode(Gtk.SelectionMode.NONE)
     res_list.add_css_class("boxed-list")
-    res_list.append(Adw.ActionRow(title="Ready", subtitle="Type a package name and click Search, or click Installed."))
+    res_list.set_visible(False)
+
+    res_group.add(empty_res)
     res_group.add(res_list)
+
+    # Console output reveals only when running a package action
+    log_rev = Gtk.Revealer()
+    log_rev.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+    log_rev.set_transition_duration(180)
+    log_rev.set_reveal_child(False)
+
+    log_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    log_wrap.set_margin_top(12)
+    log_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    log_title = Gtk.Label(label="Command Output", xalign=0)
+    log_title.add_css_class("heading")
+    log_title.set_hexpand(True)
+    log_close = Gtk.Button(icon_name="window-close-symbolic", tooltip_text="Hide Output")
+    log_close.add_css_class("flat")
+    log_close.connect("clicked", lambda *_: log_rev.set_reveal_child(False))
+    log_hdr.append(log_title)
+    log_hdr.append(log_close)
+    log_wrap.append(log_hdr)
 
     log_buf = Gtk.TextBuffer()
     log_view = Gtk.TextView(buffer=log_buf, editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
-    log_scroll = Gtk.ScrolledWindow(min_content_height=120)
+    log_scroll = Gtk.ScrolledWindow(min_content_height=130)
     log_scroll.set_child(log_view)
     log_scroll.add_css_class("pee-card")
-    log_scroll.set_margin_top(10)
-    res_group.add(log_scroll)
+    log_wrap.append(log_scroll)
+    log_rev.set_child(log_wrap)
+    res_group.add(log_rev)
     page.add(res_group)
 
     def append_log(text: str) -> None:
@@ -89,6 +127,7 @@ def build_software_page(
 
     def run_cmd_async(cmd: list[str] | str, label: str, shell: bool = False) -> None:
         log_buf.set_text(f"$ {cmd if isinstance(cmd, str) else ' '.join(cmd)}\n")
+        log_rev.set_reveal_child(True)
         notify_toast(f"Running: {label}...")
 
         def worker() -> None:
@@ -118,14 +157,16 @@ def build_software_page(
     def render_results(pkgs: list[PackageResult]) -> None:
         while (child := res_list.get_first_child()) is not None:
             res_list.remove(child)
+        empty_res.set_visible(False)
+        res_list.set_visible(True)
         if not pkgs:
             res_list.append(Adw.ActionRow(title="No matching packages found"))
             return
         for pkg in pkgs:
-            sub = f"[{pkg.source.upper()}] {pkg.version}"
+            sub = f"{pkg.source.upper()} • {pkg.version}"
             if pkg.description:
                 sub += f" — {pkg.description}"
-            row = Adw.ActionRow(title=pkg.name, subtitle=sub)
+            row = Adw.ActionRow(title=esc(pkg.name), subtitle=esc(sub))
             btn = Gtk.Button(label="Remove" if pkg.installed else "Install")
             btn.set_valign(Gtk.Align.CENTER)
             if pkg.installed:
@@ -142,7 +183,7 @@ def build_software_page(
         if len(q) < 2:
             notify_toast("Enter at least 2 characters to search")
             return
-        src = src_vals[src_dd.get_selected()]
+        src = cur_source[0]
         search_btn.set_sensitive(False)
 
         def worker() -> None:
@@ -152,7 +193,7 @@ def build_software_page(
         threading.Thread(target=worker, daemon=True).start()
 
     def do_installed(*_args: Any) -> None:
-        src = src_vals[src_dd.get_selected()]
+        src = cur_source[0]
         installed_btn.set_sensitive(False)
 
         def worker() -> None:

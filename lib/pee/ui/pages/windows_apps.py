@@ -1,4 +1,4 @@
-"""Windows Apps (.exe / .msi) page: Auto-dependency installer, presets, and managed prefix shortcuts."""
+"""Windows Apps (.exe / .msi) page: Clean 2-tab view (My Apps | Install .exe) with on-demand output log."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from ...exe_manager import (
     remove_exe_app,
     setup_and_register_exe,
 )
+from ..widgets import add_row_icon, make_empty_state, make_page_tabs, make_segmented_control
 
 
 def build_windows_apps_page(
@@ -32,150 +33,48 @@ def build_windows_apps_page(
     notify_toast: Callable[[str], None],
     window: Gtk.Window,
 ) -> Gtk.Widget:
-    page = Adw.PreferencesPage(title="Windows Apps (.exe)", icon_name="application-x-executable-symbolic")
     win_cfg = settings["windows_apps"]
 
-    # ── 1. Runtime Stack Status ───────────────────────────────────────────────
-    stack_group = Adw.PreferencesGroup(
-        title="Windows Compatibility Runtime",
-        description="Double-clicking any .exe or .msi in your file manager automatically runs pee-exe-runner, installs dependencies, and adds an app shortcut.",
-    )
-    stack = check_windows_stack()
-    status_box = Gtk.FlowBox()
-    status_box.set_selection_mode(Gtk.SelectionMode.NONE)
-    status_box.set_max_children_per_line(5)
-    for tool_name, available in stack.items():
-        badge = Gtk.Label(label=f"{'✓' if available else '✗'} {tool_name}")
-        badge.add_css_class("pee-badge")
-        badge.add_css_class("pee-badge-live" if available else "pee-badge-warn")
-        status_box.append(badge)
-    stack_group.add(status_box)
+    # ── Tab 1: Installed Windows Apps ─────────────────────────────────────────
+    tab_apps = Adw.PreferencesPage(title="My Apps", icon_name="application-x-executable-symbolic")
 
-    auto_sc_sw = Adw.SwitchRow(
-        title="Auto-Create App Shortcut After Installing / Running .exe",
-        subtitle="Extracts the .exe icon and adds it to your Launcher (Super+D) and Dock",
-        active=bool(win_cfg.get("auto_create_shortcut", True)),
-    )
-    auto_sc_sw.connect("notify::active", lambda r, *_: (win_cfg.__setitem__("auto_create_shortcut", r.get_active()), mark_dirty()))
-    stack_group.add(auto_sc_sw)
-
-    dpi_adj = Gtk.Adjustment(value=int(win_cfg.get("default_dpi", 96)), lower=72, upper=240, step_increment=12)
-    dpi_row = Adw.SpinRow(title="Default Windows DPI Scaling", subtitle="96 = 100%, 120 = 125%, 144 = 150%", adjustment=dpi_adj)
-    dpi_row.connect("notify::value", lambda r, *_: (win_cfg.__setitem__("default_dpi", int(r.get_value())), mark_dirty()))
-    stack_group.add(dpi_row)
-    page.add(stack_group)
-
-    # ── 2. Run / Install a Windows .exe or .msi ───────────────────────────────
-    run_group = Adw.PreferencesGroup(
-        title="Install or Run Windows App (.exe / .msi)",
-        description="Creates an isolated prefix, auto-installs VC++ / .NET / DXVK / Office DLLs via winetricks, and registers a Launcher shortcut.",
-    )
-
-    selected_exe = [""]
-    file_row = Adw.ActionRow(title="Windows Executable (.exe / .msi)", subtitle="No file chosen")
-    pick_btn = Gtk.Button(label="Browse .exe")
-    pick_btn.set_valign(Gtk.Align.CENTER)
-
-    def on_pick_exe(_b: Gtk.Button) -> None:
-        dialog = Gtk.FileDialog(title="Select Windows .exe or .msi")
-        f_filter = Gtk.FileFilter()
-        f_filter.set_name("Windows Executables (*.exe, *.msi)")
-        f_filter.add_pattern("*.exe")
-        f_filter.add_pattern("*.EXE")
-        f_filter.add_pattern("*.msi")
-        f_filter.add_pattern("*.MSI")
-        store = Gio.ListStore.new(Gtk.FileFilter)
-        store.append(f_filter)
-        dialog.set_filters(store)
-
-        def done(dlg: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-            try:
-                f = dlg.open_finish(res)
-                if f and f.get_path():
-                    selected_exe[0] = f.get_path()
-                    file_row.set_subtitle(f.get_path())
-            except Exception:
-                pass
-
-        dialog.open(window, None, done)
-
-    pick_btn.connect("clicked", on_pick_exe)
-    file_row.add_suffix(pick_btn)
-    run_group.add(file_row)
-
-    preset_ids = ["auto", *EXE_PRESETS.keys()]
-    preset_labels = ["Auto-Detect Best Preset"] + [EXE_PRESETS[k]["name"] for k in EXE_PRESETS]
-    preset_row = Adw.ComboRow(title="Dependency Preset", model=Gtk.StringList.new(preset_labels))
-    run_group.add(preset_row)
-
-    name_entry = Adw.EntryRow(title="Custom App Name (optional)")
-    run_group.add(name_entry)
-
-    log_buf = Gtk.TextBuffer()
-    log_view = Gtk.TextView(buffer=log_buf, editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
-    log_scroll = Gtk.ScrolledWindow(min_content_height=110)
-    log_scroll.set_child(log_view)
-    log_scroll.add_css_class("pee-card")
-
-    def append_log(line: str) -> None:
-        def _do() -> bool:
-            end = log_buf.get_end_iter()
-            log_buf.insert(end, line + "\n")
-            return False
-
-        GLib.idle_add(_do)
-
-    launch_row = Adw.ActionRow(
-        title="Setup Dependencies & Launch",
-        subtitle="Runs in background so Settings stays responsive",
-    )
-    run_btn = Gtk.Button(label="Install & Run")
-    run_btn.add_css_class("suggested-action")
-    run_btn.set_valign(Gtk.Align.CENTER)
-    launch_row.add_suffix(run_btn)
-    run_group.add(launch_row)
-    run_group.add(log_scroll)
-    page.add(run_group)
-
-    # ── 3. Managed Windows Applications List ──────────────────────────────────
     apps_group = Adw.PreferencesGroup(
         title="Installed Windows Apps",
-        description="Manage prefixes, launch apps, open winetricks/winecfg, or regenerate Launcher shortcuts.",
+        description="Double-click any .exe or .msi in Files, or switch to Install .exe to set up a new app.",
     )
     apps_list = Gtk.ListBox()
     apps_list.set_selection_mode(Gtk.SelectionMode.NONE)
     apps_list.add_css_class("boxed-list")
+
+    empty_apps = make_empty_state(
+        "application-x-executable-symbolic",
+        "No Windows apps installed yet",
+        "Switch to the Install .exe tab (or double-click any .exe/.msi file) to auto-configure dependencies and add a Launcher shortcut.",
+    )
 
     def rebuild_apps() -> None:
         while (child := apps_list.get_first_child()) is not None:
             apps_list.remove(child)
         reg = load_registry()
         apps = reg.get("apps", {})
-        if not apps:
-            apps_list.append(Adw.ActionRow(title="No Windows apps registered yet", subtitle="Pick an .exe or .msi above to get started."))
+        has_apps = bool(apps)
+        apps_list.set_visible(has_apps)
+        empty_apps.set_visible(not has_apps)
+        if not has_apps:
             return
         for slug, info in apps.items():
             row = Adw.ActionRow(
                 title=str(info.get("name", slug)),
-                subtitle=f"Preset: {info.get('preset', 'general')} • Runner: {info.get('runner', 'wine')} • {info.get('exe', '')}",
+                subtitle=f"{info.get('preset', 'general')} • {info.get('runner', 'wine')}",
             )
-            play_b = Gtk.Button(icon_name="media-playback-start-symbolic", tooltip_text="Launch App")
+            add_row_icon(row, "application-x-executable-symbolic", accent=True)
+
+            play_b = Gtk.Button(icon_name="media-playback-start-symbolic", tooltip_text="Launch")
             play_b.add_css_class("flat")
             play_b.set_valign(Gtk.Align.CENTER)
             play_b.connect("clicked", lambda _b, e=info: (launch_exe_entry(e, wait=False), notify_toast(f"Launching {e['name']}...")))
 
-            cfg_b = Gtk.Button(icon_name="emblem-system-symbolic", tooltip_text="Open winecfg for this prefix")
-            cfg_b.add_css_class("flat")
-            cfg_b.set_valign(Gtk.Align.CENTER)
-
-            def open_winecfg(_b: Gtk.Button, pref: str = str(info.get("prefix", ""))) -> None:
-                env = os.environ.copy()
-                env["WINEPREFIX"] = pref
-                subprocess.Popen(["winecfg"], env=env)
-
-            cfg_b.connect("clicked", open_winecfg)
-
-            wt_b = Gtk.Button(icon_name="package-x-generic-symbolic", tooltip_text="Install extra Windows DLLs (winetricks)")
+            wt_b = Gtk.Button(icon_name="package-x-generic-symbolic", tooltip_text="Install DLLs (winetricks)")
             wt_b.add_css_class("flat")
             wt_b.set_valign(Gtk.Align.CENTER)
 
@@ -186,7 +85,18 @@ def build_windows_apps_page(
 
             wt_b.connect("clicked", open_winetricks)
 
-            sc_b = Gtk.Button(icon_name="emblem-symbolic-link-symbolic", tooltip_text="Regenerate App Shortcut")
+            cfg_b = Gtk.Button(icon_name="emblem-system-symbolic", tooltip_text="Prefix Settings (winecfg)")
+            cfg_b.add_css_class("flat")
+            cfg_b.set_valign(Gtk.Align.CENTER)
+
+            def open_winecfg(_b: Gtk.Button, pref: str = str(info.get("prefix", ""))) -> None:
+                env = os.environ.copy()
+                env["WINEPREFIX"] = pref
+                subprocess.Popen(["winecfg"], env=env)
+
+            cfg_b.connect("clicked", open_winecfg)
+
+            sc_b = Gtk.Button(icon_name="insert-link-symbolic", tooltip_text="Refresh Shortcut")
             sc_b.add_css_class("flat")
             sc_b.set_valign(Gtk.Align.CENTER)
 
@@ -216,8 +126,128 @@ def build_windows_apps_page(
             apps_list.append(row)
 
     rebuild_apps()
+    apps_group.add(empty_apps)
     apps_group.add(apps_list)
-    page.add(apps_group)
+    tab_apps.add(apps_group)
+
+    # Compact runtime readiness expander
+    stack = check_windows_stack()
+    ready_cnt = sum(1 for ok in stack.values() if ok)
+    rt_group = Adw.PreferencesGroup()
+    rt_exp = Adw.ExpanderRow(
+        title="Compatibility Runtime Status",
+        subtitle=f"{ready_cnt}/{len(stack)} Windows components available",
+    )
+    add_row_icon(rt_exp, "emblem-default-symbolic")
+    for tool_name, available in stack.items():
+        r = Adw.ActionRow(title=tool_name)
+        b = Gtk.Label(label="Ready" if available else "Missing")
+        b.add_css_class("pee-badge")
+        b.add_css_class("pee-badge-live" if available else "pee-badge-warn")
+        b.set_valign(Gtk.Align.CENTER)
+        r.add_suffix(b)
+        rt_exp.add_row(r)
+    rt_group.add(rt_exp)
+    tab_apps.add(rt_group)
+
+    # ── Tab 2: Install / Run .exe ─────────────────────────────────────────────
+    tab_install = Adw.PreferencesPage(title="Install .exe", icon_name="list-add-symbolic")
+
+    run_group = Adw.PreferencesGroup(
+        title="Run or Install a Windows App",
+        description="Automatically builds an isolated prefix, installs needed VC++ / .NET / DXVK DLLs, and creates a shortcut.",
+    )
+
+    selected_exe = [""]
+    file_row = Adw.ActionRow(title="Executable File", subtitle="No .exe or .msi chosen")
+    add_row_icon(file_row, "document-open-symbolic", accent=True)
+    pick_btn = Gtk.Button(label="Browse")
+    pick_btn.set_valign(Gtk.Align.CENTER)
+
+    def on_pick_exe(_b: Gtk.Button) -> None:
+        dialog = Gtk.FileDialog(title="Select Windows .exe or .msi")
+        f_filter = Gtk.FileFilter()
+        f_filter.set_name("Windows Executables (*.exe, *.msi)")
+        for pat in ("*.exe", "*.EXE", "*.msi", "*.MSI"):
+            f_filter.add_pattern(pat)
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(f_filter)
+        dialog.set_filters(store)
+
+        def done(dlg: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                f = dlg.open_finish(res)
+                if f and f.get_path():
+                    selected_exe[0] = f.get_path()
+                    file_row.set_subtitle(Path(f.get_path()).name)
+            except Exception:
+                pass
+
+        dialog.open(window, None, done)
+
+    pick_btn.connect("clicked", on_pick_exe)
+    file_row.add_suffix(pick_btn)
+    run_group.add(file_row)
+
+    preset_ids = ["auto", *EXE_PRESETS.keys()]
+    preset_labels = ["Auto-Detect Best Preset"] + [EXE_PRESETS[k]["name"] for k in EXE_PRESETS]
+    preset_row = Adw.ComboRow(title="Dependency Preset", model=Gtk.StringList.new(preset_labels))
+    add_row_icon(preset_row, "package-x-generic-symbolic")
+    run_group.add(preset_row)
+
+    name_entry = Adw.EntryRow(title="App Name (optional)")
+    run_group.add(name_entry)
+
+    launch_row = Adw.ActionRow(title="Setup &amp; Launch", subtitle="Runs in the background while Settings stays responsive")
+    run_btn = Gtk.Button(label="Install & Run")
+    run_btn.add_css_class("suggested-action")
+    run_btn.set_valign(Gtk.Align.CENTER)
+    launch_row.add_suffix(run_btn)
+    run_group.add(launch_row)
+
+    # Output log only appears when an installation starts (no idle black box!)
+    log_rev = Gtk.Revealer()
+    log_rev.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+    log_rev.set_transition_duration(180)
+    log_rev.set_reveal_child(False)
+
+    log_buf = Gtk.TextBuffer()
+    log_view = Gtk.TextView(buffer=log_buf, editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+    log_scroll = Gtk.ScrolledWindow(min_content_height=130)
+    log_scroll.set_child(log_view)
+    log_scroll.add_css_class("pee-card")
+    log_scroll.set_margin_top(10)
+    log_rev.set_child(log_scroll)
+    run_group.add(log_rev)
+    tab_install.add(run_group)
+
+    # Defaults tucked neatly in an expander
+    def_group = Adw.PreferencesGroup()
+    def_exp = Adw.ExpanderRow(title="Default Runner Options", subtitle=f"DPI: {int(win_cfg.get('default_dpi', 96))} • Auto-shortcut ON")
+    add_row_icon(def_exp, "emblem-system-symbolic")
+
+    auto_sc_sw = Adw.SwitchRow(
+        title="Auto-Create Launcher Shortcut",
+        subtitle="Extracts the .exe icon into Super + D",
+        active=bool(win_cfg.get("auto_create_shortcut", True)),
+    )
+    auto_sc_sw.connect("notify::active", lambda r, *_: (win_cfg.__setitem__("auto_create_shortcut", r.get_active()), mark_dirty()))
+    def_exp.add_row(auto_sc_sw)
+
+    dpi_row = Adw.ActionRow(title="Windows DPI Scaling")
+    dpi_seg = make_segmented_control(
+        [("96", "100%"), ("120", "125%"), ("144", "150%"), ("192", "200%")],
+        str(int(win_cfg.get("default_dpi", 96))),
+        lambda val: (win_cfg.__setitem__("default_dpi", int(val)), mark_dirty()),
+        compact=True,
+    )
+    dpi_row.add_suffix(dpi_seg)
+    def_exp.add_row(dpi_row)
+    def_group.add(def_exp)
+    tab_install.add(def_group)
+
+    def append_log(line: str) -> None:
+        GLib.idle_add(lambda: (log_buf.insert(log_buf.get_end_iter(), line + "\n"), False)[1])
 
     def on_run_exe(_b: Gtk.Button) -> None:
         if not selected_exe[0]:
@@ -225,6 +255,7 @@ def build_windows_apps_page(
             return
         run_btn.set_sensitive(False)
         log_buf.set_text("")
+        log_rev.set_reveal_child(True)
         preset_id = preset_ids[preset_row.get_selected()]
         custom_name = name_entry.get_text().strip()
         dpi = int(win_cfg.get("default_dpi", 96))
@@ -250,4 +281,11 @@ def build_windows_apps_page(
         threading.Thread(target=worker, daemon=True).start()
 
     run_btn.connect("clicked", on_run_exe)
-    return page
+
+    return make_page_tabs(
+        [
+            ("apps", "My Apps", "application-x-executable-symbolic", tab_apps),
+            ("install", "Install .exe", "list-add-symbolic", tab_install),
+        ],
+        initial_tab="apps",
+    )

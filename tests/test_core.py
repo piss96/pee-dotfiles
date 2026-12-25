@@ -837,6 +837,64 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertIn("start_session", [r["type"] for r in received])
         self.assertIn("cancel_session", [r["type"] for r in received])
 
+    def test_settings_ui_clean_architecture(self) -> None:
+        from pee.ui.theme import build_css
+
+        # 1. Theme CSS defines all calm Serpantinum primitives cleanly
+        css = build_css("#89b4fa")
+        for cls in (
+            ".pee-seg-group",
+            ".pee-seg-btn:checked",
+            ".pee-tab-bar",
+            ".pee-tab-btn:checked",
+            ".pee-icon-badge",
+            ".pee-value-pill",
+            ".pee-pos-canvas",
+            ".pee-pos-tile:checked",
+            ".pee-empty-card",
+            ".pee-apply-idle",
+            ".pee-sidebar-footer",
+        ):
+            self.assertIn(cls, css)
+        self.assertEqual(css.count("{"), css.count("}"))
+
+        # 2. All 14 sections wired cleanly in settings_app.py (Home top, About pinned footer, Appearance dedicated)
+        app_src = (REPO_ROOT / "lib" / "pee" / "ui" / "settings_app.py").read_text(encoding="utf-8")
+        for sec in (
+            '"home"',
+            '"appearance"',
+            '"wallpaper"',
+            '"screen"',
+            '"waybar"',
+            '"dock"',
+            '"launcher"',
+            '"tray"',
+            '"notifications"',
+            '"sounds"',
+            '"windows_apps"',
+            '"software"',
+            '"performance"',
+            '"about"',
+        ):
+            self.assertIn(sec, app_src)
+
+        # 3. Progressive disclosure: Home keybinds collapsed by default; Apps/Software logs hidden in Revealer
+        home_src = (REPO_ROOT / "lib" / "pee" / "ui" / "pages" / "home.py").read_text(encoding="utf-8")
+        self.assertNotIn("kb_expander.set_expanded(True)", home_src)
+        self.assertIn("make_segmented_control", home_src)
+
+        for mod_name in ("wallpaper.py", "screen.py", "waybar.py", "windows_apps.py"):
+            txt = (REPO_ROOT / "lib" / "pee" / "ui" / "pages" / mod_name).read_text(encoding="utf-8")
+            self.assertIn("make_page_tabs", txt, f"Expected tabbed layout in {mod_name}")
+
+        for grid_mod in ("launcher.py", "notifications.py"):
+            txt = (REPO_ROOT / "lib" / "pee" / "ui" / "pages" / grid_mod).read_text(encoding="utf-8")
+            self.assertIn("make_position_grid", txt, f"Expected visual position grid in {grid_mod}")
+
+        for rev_mod in ("windows_apps.py", "software.py"):
+            txt = (REPO_ROOT / "lib" / "pee" / "ui" / "pages" / rev_mod).read_text(encoding="utf-8")
+            self.assertIn("log_rev.set_reveal_child(False)", txt, f"Expected hidden-by-default log drawer in {rev_mod}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-"""Launcher settings page (Super + D): Applications, History, and Clipboard tabs."""
+"""Launcher settings page (Super + D): Visual 5-point screen placement picker, tabs, size & tucked history limits."""
 
 from __future__ import annotations
 
@@ -12,8 +12,15 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # type: ignore
 
+from ..widgets import add_row_icon, make_position_grid, make_segmented_control, make_slider_row
 
-from ...settings import LAUNCHER_POSITIONS
+_LAUNCHER_GRID_CELLS: list[tuple[str, str, int, int]] = [
+    ("top-center", "Top", 1, 0),
+    ("left-center", "Left", 0, 1),
+    ("center", "Center", 1, 1),
+    ("right-center", "Right", 2, 1),
+    ("bottom-center", "Bottom", 1, 2),
+]
 
 
 def build_launcher_page(
@@ -22,43 +29,133 @@ def build_launcher_page(
     notify_toast: Callable[[str], None],
     window: Gtk.Window,
 ) -> Gtk.Widget:
+    _ = window
     page = Adw.PreferencesPage(title="Launcher", icon_name="system-search-symbolic")
     ln = settings["launcher"]
 
-    tabs_group = Adw.PreferencesGroup(
-        title="Launcher Modes (Super + D)",
-        description="Unified 3-tab launcher containing Applications, File History (opened/modified/new), and Clipboard History.",
+    # ── 1. Visual Position Picker ─────────────────────────────────────────────
+    pos_group = Adw.PreferencesGroup(
+        title="Screen Position",
+        description="Click where Super + D should open on your screen.",
+    )
+    pos_grid = make_position_grid(
+        _LAUNCHER_GRID_CELLS,
+        str(ln.get("position", "center")),
+        lambda pid: (ln.__setitem__("position", pid), mark_dirty()),
+    )
+    pos_group.add(pos_grid)
+    page.add(pos_group)
+
+    # ── 2. Tabs & Window Size ─────────────────────────────────────────────────
+    main_group = Adw.PreferencesGroup(title="Tabs &amp; Window")
+
+    def_row = Adw.ActionRow(title="Opening Tab", subtitle="Default tab shown when pressing Super + D")
+    add_row_icon(def_row, "system-search-symbolic", accent=True)
+    def_seg = make_segmented_control(
+        [("applications", "Apps"), ("history", "History"), ("clipboard", "Clipboard")],
+        str(ln.get("default_tab", "applications")),
+        lambda val: (ln.__setitem__("default_tab", val), mark_dirty()),
+        compact=True,
+    )
+    def_row.add_suffix(def_seg)
+    main_group.add(def_row)
+
+    main_group.add(
+        make_slider_row(
+            "Width",
+            "Compact default: 520 px",
+            380,
+            960,
+            20,
+            int(ln.get("width", 520)),
+            lambda v: (ln.__setitem__("width", int(round(v))), mark_dirty()),
+            fmt=lambda v: f"{int(round(v))} px",
+            icon_name="view-fullscreen-symbolic",
+        )
     )
 
-    tab_ids = ["applications", "history", "clipboard"]
-    tab_labels = ["Applications", "History (Files)", "Clipboard"]
-    def_row = Adw.ComboRow(title="Default Opening Tab", model=Gtk.StringList.new(tab_labels))
-    cur = str(ln.get("default_tab", "applications"))
-    def_row.set_selected(tab_ids.index(cur) if cur in tab_ids else 0)
-    def_row.connect("notify::selected", lambda r, *_: (ln.__setitem__("default_tab", tab_ids[r.get_selected()]), mark_dirty()))
-    tabs_group.add(def_row)
+    main_group.add(
+        make_slider_row(
+            "Height",
+            "Compact default: 380 px",
+            280,
+            760,
+            20,
+            int(ln.get("height", 380)),
+            lambda v: (ln.__setitem__("height", int(round(v))), mark_dirty()),
+            fmt=lambda v: f"{int(round(v))} px",
+            icon_name="zoom-fit-best-symbolic",
+        )
+    )
 
+    main_group.add(
+        make_slider_row(
+            "Background Opacity",
+            "",
+            0.55,
+            1.0,
+            0.05,
+            float(ln.get("transparency", 0.92)),
+            lambda v: (ln.__setitem__("transparency", round(v, 2)), mark_dirty()),
+            fmt=lambda v: f"{int(round(v * 100))}%",
+            icon_name="preferences-color-symbolic",
+        )
+    )
+    page.add(main_group)
+
+    # ── 3. Collapsible History, Clipboard & Visible Tabs ──────────────────────
+    adv_group = Adw.PreferencesGroup()
+
+    tabs_exp = Adw.ExpanderRow(title="Visible Tabs", subtitle="Choose which tabs appear in the launcher")
+    add_row_icon(tabs_exp, "view-paged-symbolic")
     for key, title in (
-        ("show_applications", "Show Applications Tab"),
-        ("show_history", "Show History Tab (Opened / Modified / New Files)"),
-        ("show_clipboard", "Show Clipboard Tab (cliphist)"),
+        ("show_applications", "Applications"),
+        ("show_history", "Recent &amp; Modified Files"),
+        ("show_clipboard", "Clipboard History"),
     ):
         sw = Adw.SwitchRow(title=title, active=bool(ln.get(key, True)))
         sw.connect("notify::active", lambda r, _p, k=key: (ln.__setitem__(k, r.get_active()), mark_dirty()))
-        tabs_group.add(sw)
-    page.add(tabs_group)
+        tabs_exp.add_row(sw)
+    adv_group.add(tabs_exp)
 
-    hist_group = Adw.PreferencesGroup(title="History & Clipboard Limits")
-
-    max_h = Gtk.Adjustment(value=int(ln.get("max_history_items", 40)), lower=10, upper=200, step_increment=5)
-    max_h_row = Adw.SpinRow(title="Max File History Items", adjustment=max_h)
-    max_h_row.connect("notify::value", lambda r, *_: (ln.__setitem__("max_history_items", int(r.get_value())), mark_dirty()))
-    hist_group.add(max_h_row)
-
-    dirs_row = Adw.EntryRow(
-        title="Tracked Folders (comma-separated)",
-        text=", ".join(ln.get("history_dirs", [])),
+    hist_exp = Adw.ExpanderRow(
+        title="History &amp; Clipboard Limits",
+        subtitle=f"{int(ln.get('max_history_items', 40))} files  •  {int(ln.get('max_clipboard_items', 60))} clipboard entries",
     )
+    add_row_icon(hist_exp, "edit-paste-symbolic")
+
+    def _sync_hist_sub() -> None:
+        hist_exp.set_subtitle(
+            f"{int(ln.get('max_history_items', 40))} files  •  {int(ln.get('max_clipboard_items', 60))} clipboard entries"
+        )
+
+    hist_exp.add_row(
+        make_slider_row(
+            "Max File History",
+            "",
+            10,
+            200,
+            10,
+            int(ln.get("max_history_items", 40)),
+            lambda v: (ln.__setitem__("max_history_items", int(round(v))), _sync_hist_sub(), mark_dirty()),
+            fmt=lambda v: f"{int(round(v))}",
+        )
+    )
+
+    hist_exp.add_row(
+        make_slider_row(
+            "Max Clipboard Entries",
+            "",
+            10,
+            300,
+            10,
+            int(ln.get("max_clipboard_items", 60)),
+            lambda v: (ln.__setitem__("max_clipboard_items", int(round(v))), _sync_hist_sub(), mark_dirty()),
+            fmt=lambda v: f"{int(round(v))}",
+        )
+    )
+
+    dirs_row = Adw.EntryRow(title="Tracked Folders (comma-separated)", text=", ".join(ln.get("history_dirs", [])))
     dirs_row.connect(
         "changed",
         lambda r: (
@@ -66,15 +163,10 @@ def build_launcher_page(
             mark_dirty(),
         ),
     )
-    hist_group.add(dirs_row)
+    hist_exp.add_row(dirs_row)
 
-    max_c = Gtk.Adjustment(value=int(ln.get("max_clipboard_items", 60)), lower=10, upper=300, step_increment=10)
-    max_c_row = Adw.SpinRow(title="Max Clipboard Entries", adjustment=max_c)
-    max_c_row.connect("notify::value", lambda r, *_: (ln.__setitem__("max_clipboard_items", int(r.get_value())), mark_dirty()))
-    hist_group.add(max_c_row)
-
-    clear_row = Adw.ActionRow(title="Clipboard History Data", subtitle="Wipe stored text and image entries from cliphist")
-    clear_btn = Gtk.Button(label="Clear Clipboard")
+    clear_row = Adw.ActionRow(title="Clear Clipboard History", subtitle="Wipe saved text and image clips from cliphist")
+    clear_btn = Gtk.Button(label="Clear")
     clear_btn.add_css_class("destructive-action")
     clear_btn.set_valign(Gtk.Align.CENTER)
 
@@ -87,46 +179,8 @@ def build_launcher_page(
 
     clear_btn.connect("clicked", on_clear)
     clear_row.add_suffix(clear_btn)
-    hist_group.add(clear_row)
-    page.add(hist_group)
+    hist_exp.add_row(clear_row)
 
-    size_group = Adw.PreferencesGroup(title="Launcher Position & Window Size")
-
-    pos_ids = [p[0] for p in LAUNCHER_POSITIONS]
-    pos_labels = [p[1] for p in LAUNCHER_POSITIONS]
-    pos_row = Adw.ComboRow(
-        title="Screen Position",
-        subtitle="Anchor the launcher in the center or along any edge",
-        model=Gtk.StringList.new(pos_labels),
-    )
-    cur_pos = str(ln.get("position", "center"))
-    pos_row.set_selected(pos_ids.index(cur_pos) if cur_pos in pos_ids else 0)
-    pos_row.connect(
-        "notify::selected",
-        lambda r, *_: (ln.__setitem__("position", pos_ids[r.get_selected()]), mark_dirty()),
-    )
-    size_group.add(pos_row)
-
-    w_adj = Gtk.Adjustment(value=int(ln.get("width", 520)), lower=380, upper=960, step_increment=20)
-    w_row = Adw.SpinRow(title="Width (px)", subtitle="Compact default: 520 px", adjustment=w_adj)
-    w_row.connect("notify::value", lambda r, *_: (ln.__setitem__("width", int(r.get_value())), mark_dirty()))
-    size_group.add(w_row)
-
-    h_adj = Gtk.Adjustment(value=int(ln.get("height", 380)), lower=280, upper=760, step_increment=20)
-    h_row = Adw.SpinRow(title="Height (px)", subtitle="Compact default: 380 px", adjustment=h_adj)
-    h_row.connect("notify::value", lambda r, *_: (ln.__setitem__("height", int(r.get_value())), mark_dirty()))
-    size_group.add(h_row)
-
-    ln_alpha_row = Adw.ActionRow(title="Launcher Background Opacity", subtitle="Adjust launcher obsidian transparency")
-    ln_alpha_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.55, 1.0, 0.05)
-    ln_alpha_scale.set_size_request(150, -1)
-    ln_alpha_scale.set_digits(2)
-    ln_alpha_scale.set_draw_value(True)
-    ln_alpha_scale.set_valign(Gtk.Align.CENTER)
-    ln_alpha_scale.set_value(float(ln.get("transparency", 0.92)))
-    ln_alpha_scale.connect("value-changed", lambda s: (ln.__setitem__("transparency", round(s.get_value(), 2)), mark_dirty()))
-    ln_alpha_row.add_suffix(ln_alpha_scale)
-    size_group.add(ln_alpha_row)
-    page.add(size_group)
-
+    adv_group.add(hist_exp)
+    page.add(adv_group)
     return page

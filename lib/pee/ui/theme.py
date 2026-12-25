@@ -29,10 +29,10 @@ def build_css(accent_hex: str = "#89b4fa") -> str:
     acc_72 = f"rgba({r}, {g}, {b}, 0.72)"
 
     return f"""
-/* ── Matte Obsidian App Windows (Settings, Exe Runner, Updater) ───────────── */
+/* ── Calm Matte Obsidian Settings Window (Serpantinum-Inspired) ───────────── */
 window.pee-app-window,
 window.pee-app-window.background {{
-    background-color: #111116;
+    background-color: #0f1015;
     background-image: none;
     color: #eceef4;
 }}
@@ -52,18 +52,19 @@ window.power-overlay-window.background {{
     border: none;
 }}
 
-/* ── Clean Obsidian Headerbars & Preferences Pages ────────────────────────── */
+/* ── Seamless Borderless Headerbars & Clean Page Rhythm ───────────────────── */
 window.pee-app-window headerbar {{
-    background-color: #111116;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    background-color: #0f1015;
+    border-bottom: none;
     box-shadow: none;
-    min-height: 44px;
+    min-height: 46px;
+    padding: 4px 10px;
 }}
 
 window.pee-app-window .pee-sidebar-pane headerbar {{
-    background-color: #16161c;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    border-right: 1px solid rgba(255, 255, 255, 0.06);
+    background-color: #14151c;
+    border-bottom: none;
+    border-right: 1px solid rgba(255, 255, 255, 0.05);
 }}
 
 window.pee-app-window preferencespage scrolledwindow > viewport,
@@ -72,28 +73,34 @@ window.pee-app-window adwpreferencespage {{
 }}
 
 window.pee-app-window preferencesgroup {{
-    margin-bottom: 6px;
+    margin-bottom: 10px;
 }}
 
 window.pee-app-window preferencesgroup > box > box > label.heading {{
-    color: #f2f4f8;
-    font-size: 13.5px;
+    color: #e9ecf5;
+    font-size: 13px;
     font-weight: 700;
+    letter-spacing: 0.1px;
 }}
 
-/* ── Serpantinum-Style Collapsible Obsidian Sidebar ───────────────────────── */
+window.pee-app-window preferencesgroup > box > box > label.description {{
+    color: #8b92a8;
+    font-size: 11.5px;
+}}
+
+/* ── Serpantinum-Style Minimalist Sidebar ─────────────────────────────────── */
 window.pee-app-window .pee-sidebar-pane {{
-    background-color: #16161c;
-    border-right: 1px solid rgba(255, 255, 255, 0.06);
+    background-color: #14151c;
+    border-right: 1px solid rgba(255, 255, 255, 0.05);
 }}
 
 window.pee-app-window .pee-sidebar-search {{
-    background-color: #1e1e26;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: #1b1c25;
+    border: 1px solid rgba(255, 255, 255, 0.07);
     border-radius: 10px;
     color: #eceef4;
     padding: 4px 10px;
-    margin: 6px 10px 4px 10px;
+    margin: 2px 10px 6px 10px;
 }}
 
 window.pee-app-window .pee-sidebar-search:focus-within {{
@@ -102,46 +109,45 @@ window.pee-app-window .pee-sidebar-search:focus-within {{
 }}
 
 window.pee-app-window .pee-sidebar-search-btn {{
-    background-color: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: transparent;
+    border: none;
     border-radius: 9px;
     min-width: 30px;
     min-height: 30px;
     padding: 0;
-    color: #b4b9c8;
+    color: #9ba2b8;
+    transition: background-color 130ms ease, color 130ms ease;
 }}
 
 window.pee-app-window .pee-sidebar-search-btn:hover,
 window.pee-app-window .pee-sidebar-search-btn:checked {{
-    background-color: {acc_16};
-    border-color: {acc_32};
+    background-color: rgba(255, 255, 255, 0.07);
     color: {accent};
 }}
 
 window.pee-app-window .navigation-sidebar {{
-    background-color: #16161c;
+    background-color: #14151c;
     border-right: none;
-    padding: 6px 8px 12px 8px;
+    padding: 4px 10px 10px 10px;
 }}
 
 window.pee-app-window .navigation-sidebar row {{
     border-radius: 10px;
-    margin: 1px 2px;
+    margin: 1px 0;
     padding: 2px 4px;
-    color: #9fa6ba;
-    border: 1px solid transparent;
-    transition: background-color 130ms ease, color 130ms ease, border-color 130ms ease;
+    color: #9da4b8;
+    border: none;
+    transition: background-color 130ms ease, color 130ms ease;
 }}
 
 window.pee-app-window .navigation-sidebar row:hover {{
-    background-color: rgba(255, 255, 255, 0.055);
-    color: #f4f6fb;
+    background-color: rgba(255, 255, 255, 0.05);
+    color: #f2f4fa;
 }}
 
 window.pee-app-window .navigation-sidebar row:selected {{
     background-color: {acc_16};
     color: #ffffff;
-    border-color: {acc_32};
     font-weight: 600;
 }}
 
@@ -152,141 +158,349 @@ window.pee-app-window .navigation-sidebar row:selected image {{
 window.pee-app-window .navigation-sidebar row.pee-sidebar-cat,
 window.pee-app-window .navigation-sidebar row.pee-sidebar-cat:hover {{
     background-color: transparent;
-    border-color: transparent;
-    margin-top: 6px;
+    margin-top: 2px;
     margin-bottom: 1px;
     padding: 0 2px;
-    color: #888fa6;
+    color: #7c839a;
 }}
 
 window.pee-app-window .pee-sidebar-cat-btn {{
     background-color: transparent;
     border: none;
     border-radius: 8px;
-    padding: 5px 8px;
-    color: #9ba2b8;
-    font-size: 12px;
-    font-weight: 600;
+    padding: 3px 8px;
+    color: #8d94ab;
+    font-size: 11.5px;
+    font-weight: 700;
     box-shadow: none;
 }}
 
 window.pee-app-window .pee-sidebar-cat-btn:hover {{
-    background-color: rgba(255, 255, 255, 0.04);
-    color: #e2e6f0;
+    background-color: rgba(255, 255, 255, 0.035);
+    color: #dce1ef;
+}}
+
+window.pee-app-window .navigation-sidebar row.pee-sidebar-sep-row,
+window.pee-app-window .navigation-sidebar row.pee-sidebar-sep-row:hover {{
+    background-color: transparent;
+    min-height: 0;
+    padding: 0;
+    margin: 3px 6px;
 }}
 
 window.pee-app-window .pee-sidebar-sep {{
     background-color: rgba(255, 255, 255, 0.06);
     min-height: 1px;
-    margin: 6px 6px;
+    margin: 0;
+}}
+
+window.pee-app-window .pee-sidebar-footer {{
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    padding: 6px 10px 8px 10px;
+    background-color: #14151c;
+}}
+
+window.pee-app-window .pee-sidebar-footer-btn {{
+    background-color: transparent;
+    border: none;
+    border-radius: 10px;
+    padding: 7px 10px;
+    color: #9da4b8;
+    font-weight: 500;
+    transition: background-color 130ms ease, color 130ms ease;
+}}
+
+window.pee-app-window .pee-sidebar-footer-btn:hover {{
+    background-color: rgba(255, 255, 255, 0.05);
+    color: #ffffff;
+}}
+
+window.pee-app-window .pee-sidebar-footer-btn.pee-footer-active {{
+    background-color: {acc_16};
+    color: #ffffff;
+    font-weight: 600;
 }}
 
 window.pee-app-window switch:checked {{
     background-color: {accent};
 }}
 
-/* ── Anti-Clipping Controls & Clean Obsidian Cards ────────────────────────── */
+/* ── Clean Tonal Cards, Boxed Lists & Calm Rows ───────────────────────────── */
 window.pee-app-window row.activatable .subtitle {{
-    font-size: 11px;
-    color: #959cb2;
+    font-size: 11.5px;
+    color: #8c93a9;
 }}
 
 window.pee-app-window list.boxed-list {{
-    background-color: #1b1b22;
+    background-color: #171821;
     background-image: none;
-    border: 1px solid rgba(255, 255, 255, 0.07);
-    border-radius: 13px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+    border: 1px solid rgba(255, 255, 255, 0.055);
+    border-radius: 14px;
+    box-shadow: none;
 }}
 
 window.pee-app-window list.boxed-list > row {{
     background-color: transparent;
-    min-height: 46px;
+    min-height: 50px;
+    padding-top: 2px;
+    padding-bottom: 2px;
 }}
 
 window.pee-app-window list.boxed-list > row:not(:last-child) {{
-    border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.045);
 }}
 
+/* ── Subtle vs Highlighted Apply Action ───────────────────────────────────── */
 window.pee-app-window button.suggested-action {{
     background-color: {accent};
     background-image: none;
     color: #111116;
     font-weight: 700;
-    border-radius: 10px;
-    padding: 6px 16px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 5px 16px;
+    border: none;
     box-shadow: 0 2px 10px {acc_22};
     transition: all 140ms ease;
 }}
 
 window.pee-app-window button.suggested-action:hover {{
     filter: brightness(1.08);
-    box-shadow: 0 4px 16px {acc_32};
+    box-shadow: 0 4px 14px {acc_32};
+}}
+
+window.pee-app-window button.pee-apply-idle {{
+    background-color: rgba(255, 255, 255, 0.06);
+    background-image: none;
+    color: #9ba3b8;
+    font-weight: 600;
+    border-radius: 999px;
+    padding: 5px 15px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    box-shadow: none;
+    transition: all 140ms ease;
+}}
+
+window.pee-app-window button.pee-apply-idle:hover {{
+    background-color: rgba(255, 255, 255, 0.11);
+    color: #eef1f8;
+}}
+
+/* ── Reusable Primitives: Icon Badges, Segmented Pills, Page Tabs, Pos Grid ─ */
+.pee-icon-badge {{
+    background-color: rgba(255, 255, 255, 0.055);
+    color: #b5bdd3;
+    border-radius: 9px;
+    min-width: 30px;
+    min-height: 30px;
+}}
+
+.pee-icon-badge-accent {{
+    background-color: {acc_16};
+    color: {accent};
+    border-radius: 9px;
+    min-width: 30px;
+    min-height: 30px;
+}}
+
+.pee-seg-group {{
+    background-color: #111218;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    padding: 2px;
+}}
+
+.pee-seg-btn {{
+    background-color: transparent;
+    background-image: none;
+    color: #9da4ba;
+    border: none;
+    border-radius: 8px;
+    padding: 4px 12px;
+    font-size: 11.5px;
+    font-weight: 600;
+    min-height: 26px;
+    box-shadow: none;
+    transition: background-color 130ms ease, color 130ms ease;
+}}
+
+.pee-seg-btn-compact {{
+    background-color: transparent;
+    background-image: none;
+    color: #9da4ba;
+    border: none;
+    border-radius: 8px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    min-height: 24px;
+    box-shadow: none;
+    transition: background-color 130ms ease, color 130ms ease;
+}}
+
+.pee-seg-btn:hover,
+.pee-seg-btn-compact:hover {{
+    color: #f0f3fa;
+    background-color: rgba(255, 255, 255, 0.06);
+}}
+
+.pee-seg-btn:checked,
+.pee-seg-btn-compact:checked {{
+    background-color: {accent};
+    color: #111116;
+    font-weight: 700;
+}}
+
+.pee-tab-bar-wrap {{
+    padding: 2px 16px 8px 16px;
+}}
+
+.pee-tab-bar {{
+    background-color: #171821;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 999px;
+    padding: 3px;
+}}
+
+.pee-tab-btn {{
+    background-color: transparent;
+    background-image: none;
+    color: #99a0b6;
+    border: none;
+    border-radius: 999px;
+    padding: 5px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: none;
+    transition: background-color 140ms ease, color 140ms ease;
+}}
+
+.pee-tab-btn:hover {{
+    color: #f0f3fa;
+    background-color: rgba(255, 255, 255, 0.06);
+}}
+
+.pee-tab-btn:checked {{
+    background-color: {accent};
+    color: #111116;
+    font-weight: 700;
+}}
+
+.pee-value-pill {{
+    background-color: rgba(255, 255, 255, 0.06);
+    color: #dde3f2;
+    border-radius: 7px;
+    padding: 2px 7px;
+    min-width: 44px;
+    font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
+    font-size: 10.5px;
+    font-weight: 600;
+}}
+
+.pee-pos-canvas {{
+    background-color: #13141c;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 14px;
+    padding: 12px;
+}}
+
+.pee-pos-tile {{
+    background-color: #1c1e28;
+    background-image: none;
+    color: #a3aac0;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 9px;
+    padding: 7px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    box-shadow: none;
+    transition: all 130ms ease;
+}}
+
+.pee-pos-tile:hover {{
+    background-color: rgba(255, 255, 255, 0.09);
+    color: #ffffff;
+}}
+
+.pee-pos-tile:checked {{
+    background-color: {accent};
+    border-color: transparent;
+    color: #111116;
+    font-weight: 700;
+}}
+
+.pee-empty-card {{
+    background-color: #171821;
+    border: 1px dashed rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+    padding: 28px 20px;
+}}
+
+.pee-spec-cell {{
+    background-color: #171821;
+    border: 1px solid rgba(255, 255, 255, 0.055);
+    border-radius: 12px;
+    padding: 11px 14px;
 }}
 
 .pee-quick-tile {{
-    background-color: #1b1b22;
+    background-color: #171821;
     background-image: none;
-    border: 1px solid rgba(255, 255, 255, 0.07);
-    border-radius: 12px;
-    padding: 10px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.055);
+    border-radius: 13px;
+    padding: 11px 13px;
     color: #eceef4;
-    transition: all 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: all 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }}
 
 .pee-quick-tile:hover {{
     background-color: {acc_16};
     border-color: {acc_32};
-    transform: translateY(-2px);
 }}
 
 /* ── Matte Obsidian Cards, Hero Banners & Metric Meters ───────────────────── */
 .pee-card {{
-    background-color: #1b1b22;
+    background-color: #171821;
     background-image: none;
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.055);
     border-radius: 14px;
     padding: 14px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
 }}
 
 .pee-hero-card {{
-    background-color: #191920;
-    background-image: linear-gradient(135deg, {acc_10} 0%, rgba(25, 25, 32, 0.0) 58%);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: #171821;
+    background-image: linear-gradient(135deg, {acc_10} 0%, rgba(23, 24, 33, 0.0) 54%);
+    border: 1px solid rgba(255, 255, 255, 0.065);
     border-radius: 16px;
     padding: 16px 18px;
-    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
 }}
 
 .pee-stat-card {{
-    background-color: #1b1b22;
+    background-color: #171821;
     background-image: none;
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.055);
     border-radius: 13px;
     padding: 12px 14px;
 }}
 
 .pee-wp-hero {{
-    border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    background-color: #16161c;
+    border-radius: 15px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    background-color: #14151c;
 }}
 
 .pee-wp-hero-overlay {{
-    background-image: linear-gradient(180deg, rgba(17, 17, 22, 0.0) 0%, rgba(17, 17, 22, 0.86) 100%);
-    padding: 12px 14px;
+    background-image: linear-gradient(180deg, rgba(15, 16, 21, 0.0) 0%, rgba(15, 16, 21, 0.88) 100%);
+    padding: 14px 16px;
 }}
 
 /* Circular avatar frame: always 1:1 square + round, image COVER-crops cleanly inside */
 .pee-avatar-frame {{
-    min-width: 80px;
-    min-height: 80px;
+    min-width: 72px;
+    min-height: 72px;
     border-radius: 9999px;
-    border: 2px solid rgba(255, 255, 255, 0.18);
-    background-color: #23232d;
-    box-shadow: 0 0 0 3px {acc_16}, 0 6px 18px rgba(0, 0, 0, 0.40);
+    border: 2px solid rgba(255, 255, 255, 0.16);
+    background-color: #20212b;
+    box-shadow: 0 0 0 3px {acc_16};
 }}
 
 .pee-avatar {{
@@ -295,14 +509,13 @@ window.pee-app-window button.suggested-action:hover {{
 
 .pee-wp-thumb {{
     border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.06);
     background-color: #121218;
 }}
 
 .pee-brand-pill {{
     background-color: {acc_16};
     color: {accent};
-    border: 1px solid {acc_32};
     border-radius: 9999px;
     padding: 2px 8px;
     font-size: 10px;
@@ -312,60 +525,53 @@ window.pee-app-window button.suggested-action:hover {{
 .pee-badge {{
     background-color: {acc_16};
     color: {accent};
-    border: 1px solid {acc_32};
-    border-radius: 8px;
-    padding: 2px 8px;
+    border-radius: 9999px;
+    padding: 2px 9px;
     font-size: 10.5px;
     font-weight: 700;
 }}
 
 .pee-badge-live {{
     background-color: rgba(166, 227, 161, 0.14);
-    border-color: rgba(166, 227, 161, 0.30);
     color: #a6e3a1;
 }}
 
 .pee-badge-warn {{
     background-color: rgba(249, 226, 175, 0.14);
-    border-color: rgba(249, 226, 175, 0.30);
     color: #f9e2af;
 }}
 
 .pee-badge-err {{
     background-color: rgba(243, 139, 168, 0.14);
-    border-color: rgba(243, 139, 168, 0.32);
     color: #f38ba8;
 }}
 
 .pee-badge-win {{
     background-color: rgba(203, 166, 247, 0.16);
-    border-color: rgba(203, 166, 247, 0.32);
     color: #cba6f7;
 }}
 
 .pee-status-saved {{
-    background-color: rgba(166, 227, 161, 0.12);
-    border: 1px solid rgba(166, 227, 161, 0.24);
-    color: #a6e3a1;
-    border-radius: 8px;
-    padding: 3px 10px;
+    background-color: transparent;
+    color: #7c849b;
+    border-radius: 999px;
+    padding: 3px 8px;
     font-size: 11px;
     font-weight: 600;
 }}
 
 .pee-status-dirty {{
-    background-color: rgba(249, 226, 175, 0.16);
-    border: 1px solid rgba(249, 226, 175, 0.34);
+    background-color: rgba(249, 226, 175, 0.14);
     color: #f9e2af;
-    border-radius: 8px;
+    border-radius: 999px;
     padding: 3px 10px;
     font-size: 11px;
     font-weight: 700;
 }}
 
 .pee-kbd {{
-    background-color: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background-color: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 6px;
     padding: 1px 6px;
     font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
@@ -377,7 +583,7 @@ window.pee-app-window button.suggested-action:hover {{
 .pee-meter trough {{
     min-height: 6px;
     border-radius: 9999px;
-    background-color: rgba(255, 255, 255, 0.08);
+    background-color: rgba(255, 255, 255, 0.07);
 }}
 
 .pee-meter progress {{
@@ -387,10 +593,10 @@ window.pee-app-window button.suggested-action:hover {{
 }}
 
 .pee-pill-toggle {{
-    border-radius: 9px;
-    padding: 4px 11px;
-    background-color: #202028;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 999px;
+    padding: 4px 12px;
+    background-color: #1c1d27;
+    border: 1px solid rgba(255, 255, 255, 0.07);
     color: #bcc3d8;
     font-weight: 600;
     transition: all 130ms ease;

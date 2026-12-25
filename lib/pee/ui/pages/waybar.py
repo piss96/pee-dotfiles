@@ -1,4 +1,4 @@
-"""Waybar Visual Builder page: Live Showcase Preview, Top/Bottom/Left/Right position, Fill/Float/Autohide, Transparency & 2-Box Drag-and-Drop."""
+"""Bar (Waybar) settings page: Pinned Live Caelestia Preview + 2 clean tabs (Style & Position | Modules)."""
 
 from __future__ import annotations
 
@@ -12,20 +12,7 @@ from gi.repository import Adw, Gdk, GObject, Gtk  # type: ignore
 
 from ...settings import WAYBAR_MODULE_CATALOG, get_unused_waybar_modules
 from ..theme import load_css
-
-WAYBAR_POSITIONS: list[tuple[str, str]] = [
-    ("top", "Top"),
-    ("bottom", "Bottom"),
-    ("left", "Left Side"),
-    ("right", "Right Side"),
-]
-
-WAYBAR_MODES: list[tuple[str, str]] = [
-    ("float", "Float"),
-    ("fill", "Fill (Full Width)"),
-    ("autohide-float", "Autohide (Float)"),
-    ("autohide-fill", "Autohide (Fill)"),
-]
+from ..widgets import add_row_icon, make_page_tabs, make_segmented_control, make_slider_row
 
 
 def build_waybar_page(
@@ -35,20 +22,25 @@ def build_waybar_page(
     apply_now: Callable[[], None],
     window: Gtk.Window,
 ) -> Gtk.Widget:
-    page = Adw.PreferencesPage(title="Waybar", icon_name="view-continuous-symbolic")
+    _ = (notify_toast, apply_now, window)
     wb = settings["waybar"]
 
-    # ── 1. Live Waybar Showcase Preview ───────────────────────────────────────
-    showcase_group = Adw.PreferencesGroup(
-        title="Live Waybar Preview",
-        description="Updates live as you change position (Top/Bottom/Left/Right), style, transparency, or drag modules between the two boxes below.",
-    )
-    stage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    root.set_vexpand(True)
+    root.set_hexpand(True)
+
+    # ── Pinned Live Caelestia Waybar Showcase Preview ─────────────────────────
+    preview_clamp = Adw.Clamp(maximum_size=740, tightening_threshold=560)
+    preview_clamp.set_margin_start(18)
+    preview_clamp.set_margin_end(18)
+    preview_clamp.set_margin_top(6)
+    preview_clamp.set_margin_bottom(8)
+
+    stage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     stage.add_css_class("waybar-showcase-stage")
 
-    # Miniature desktop canvas showing exact Top / Bottom / Left / Right bar attachment
     desktop_canvas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-    desktop_canvas.set_size_request(-1, 108)
+    desktop_canvas.set_size_request(-1, 86)
 
     bar_preview = Gtk.CenterBox()
     bar_preview.add_css_class("waybar-showcase-bar")
@@ -67,8 +59,8 @@ def build_waybar_page(
     mode_caption.add_css_class("dim-label")
     stage.append(desktop_canvas)
     stage.append(mode_caption)
-    showcase_group.add(stage)
-    page.add(showcase_group)
+    preview_clamp.set_child(stage)
+    root.append(preview_clamp)
 
     def clear_box(box: Gtk.Widget) -> None:
         while (child := box.get_first_child()) is not None:
@@ -83,7 +75,6 @@ def build_waybar_page(
         alpha = float(wb.get("transparency", 0.78))
         max_ws = int(wb.get("max_workspaces", 8))
 
-        # Orient miniature bar & anchor to matching edge of preview desktop canvas
         bar_preview.set_orientation(Gtk.Orientation.VERTICAL if is_vert else Gtk.Orientation.HORIZONTAL)
         for zbox in (preview_left, preview_center, preview_right):
             zbox.set_orientation(Gtk.Orientation.VERTICAL if is_vert else Gtk.Orientation.HORIZONTAL)
@@ -91,36 +82,28 @@ def build_waybar_page(
         if pos == "bottom":
             bar_preview.set_halign(Gtk.Align.FILL)
             bar_preview.set_valign(Gtk.Align.END)
-            bar_preview.set_vexpand(True)
-            bar_preview.set_hexpand(True)
         elif pos == "left":
             bar_preview.set_halign(Gtk.Align.START)
             bar_preview.set_valign(Gtk.Align.FILL)
-            bar_preview.set_vexpand(True)
-            bar_preview.set_hexpand(True)
         elif pos == "right":
             bar_preview.set_halign(Gtk.Align.END)
             bar_preview.set_valign(Gtk.Align.FILL)
-            bar_preview.set_vexpand(True)
-            bar_preview.set_hexpand(True)
         else:
             bar_preview.set_halign(Gtk.Align.FILL)
             bar_preview.set_valign(Gtk.Align.START)
-            bar_preview.set_vexpand(True)
-            bar_preview.set_hexpand(True)
+        bar_preview.set_vexpand(True)
+        bar_preview.set_hexpand(True)
 
         bar_preview.remove_css_class("waybar-showcase-float")
         bar_preview.remove_css_class("waybar-showcase-fill")
         bar_preview.add_css_class("waybar-showcase-float" if is_float else "waybar-showcase-fill")
         load_css(
             preview_css_provider,
-            f".waybar-showcase-bar {{ background-color: rgba(20, 21, 28, {alpha:.2f}); }}",
+            f".waybar-showcase-bar {{ background-color: rgba(18, 19, 28, {alpha:.2f}); }}",
         )
-        pos_label = dict(WAYBAR_POSITIONS).get(pos, pos.title())
         mode_caption.set_label(
-            f"Position: {pos_label} • Style: {'Floating' if is_float else 'Fill'} • "
-            f"{'Autohide ON' if is_auto else 'Always Visible'} • "
-            f"Opacity: {int(alpha * 100)}% • Workspaces: 1–{max_ws}"
+            f"{pos.title()}  •  {'Floating' if is_float else 'Full Width'}"
+            f"{'  •  Autohide' if is_auto else ''}  •  {int(alpha * 100)}% opacity  •  {max_ws} workspaces"
         )
 
         for container, zone_key in (
@@ -131,7 +114,6 @@ def build_waybar_page(
             clear_box(container)
             mods = list(wb.get(zone_key, []))
 
-            # Render Weather stacked vertically above Time in Center preview!
             if zone_key == "modules_center" and "custom/weather" in mods and "clock" in mods:
                 stacked_done = False
                 for mod_id in mods:
@@ -166,111 +148,113 @@ def build_waybar_page(
                     pill.add_css_class("waybar-pill-accent")
                 container.append(pill)
 
-    # ── 2. Position, Style, Transparency & Workspace Count Controls ───────────
-    style_group = Adw.PreferencesGroup(title="Bar Layout & Appearance")
+    # ── Tab 1: Style & Layout ─────────────────────────────────────────────────
+    tab_style = Adw.PreferencesPage(title="Style & Layout", icon_name="preferences-desktop-display-symbolic")
+    style_group = Adw.PreferencesGroup()
 
-    pos_ids = [p[0] for p in WAYBAR_POSITIONS]
-    pos_labels = [p[1] for p in WAYBAR_POSITIONS]
-    pos_row = Adw.ComboRow(
-        title="Screen Position",
-        subtitle="Place Waybar along the Top, Bottom, Left, or Right edge of your screen",
-        model=Gtk.StringList.new(pos_labels),
+    pos_row = Adw.ActionRow(title="Position", subtitle="Attach bar to any edge of your display")
+    add_row_icon(pos_row, "view-continuous-symbolic", accent=True)
+    pos_seg = make_segmented_control(
+        [("top", "Top"), ("bottom", "Bottom"), ("left", "Left"), ("right", "Right")],
+        str(wb.get("position", "top")),
+        lambda val: (wb.__setitem__("position", val), mark_dirty(), refresh_preview()),
+        compact=True,
     )
-    cur_pos = str(wb.get("position", "top"))
-    pos_row.set_selected(pos_ids.index(cur_pos) if cur_pos in pos_ids else 0)
-
-    def on_pos_change(r: Adw.ComboRow, _p: Any) -> None:
-        wb["position"] = pos_ids[r.get_selected()]
-        mark_dirty()
-        refresh_preview()
-
-    pos_row.connect("notify::selected", on_pos_change)
+    pos_row.add_suffix(pos_seg)
     style_group.add(pos_row)
 
-    mode_ids = [m[0] for m in WAYBAR_MODES]
-    mode_labels = [m[1] for m in WAYBAR_MODES]
-    mode_row = Adw.ComboRow(title="Bar Behavior", model=Gtk.StringList.new(mode_labels))
     cur_mode = str(wb.get("mode", "float"))
-    mode_row.set_selected(mode_ids.index(cur_mode) if cur_mode in mode_ids else 0)
+    mode_state = {
+        "style": "float" if cur_mode in ("float", "autohide-float") else "fill",
+        "autohide": cur_mode in ("autohide-float", "autohide-fill"),
+    }
 
-    def on_mode_change(r: Adw.ComboRow, _p: Any) -> None:
-        wb["mode"] = mode_ids[r.get_selected()]
+    def _sync_mode() -> None:
+        wb["mode"] = f"autohide-{mode_state['style']}" if mode_state["autohide"] else mode_state["style"]
         mark_dirty()
         refresh_preview()
 
-    mode_row.connect("notify::selected", on_mode_change)
-    style_group.add(mode_row)
+    beh_row = Adw.ActionRow(title="Bar Style", subtitle="Floating capsule or full-width edge bar")
+    add_row_icon(beh_row, "view-restore-symbolic")
+    beh_seg = make_segmented_control(
+        [("float", "Floating"), ("fill", "Full Width")],
+        mode_state["style"],
+        lambda val: (mode_state.__setitem__("style", val), _sync_mode()),
+        compact=True,
+    )
+    beh_row.add_suffix(beh_seg)
+    style_group.add(beh_row)
 
-    # Transparency slider row
-    alpha_row = Adw.ActionRow(title="Background Opacity / Transparency", subtitle="Lower = more transparent")
-    alpha_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 1.0, 0.05)
-    alpha_scale.set_size_request(150, -1)
-    alpha_scale.set_value(float(wb.get("transparency", 0.78)))
-    alpha_scale.set_draw_value(True)
-    alpha_scale.set_valign(Gtk.Align.CENTER)
+    auto_sw = Adw.SwitchRow(
+        title="Auto-Hide Bar",
+        subtitle="Hides until your cursor touches the bar edge",
+        active=mode_state["autohide"],
+    )
+    add_row_icon(auto_sw, "view-conceal-symbolic")
+    auto_sw.connect("notify::active", lambda r, *_: (mode_state.__setitem__("autohide", r.get_active()), _sync_mode()))
+    style_group.add(auto_sw)
 
-    def on_alpha_change(s: Gtk.Scale) -> None:
-        wb["transparency"] = round(s.get_value(), 2)
-        mark_dirty()
-        refresh_preview()
-
-    alpha_scale.connect("value-changed", on_alpha_change)
-    alpha_row.add_suffix(alpha_scale)
-    style_group.add(alpha_row)
-
-    # Compact Bar Height / Thickness (px)
-    h_adj = Gtk.Adjustment(value=int(wb.get("height", 28)), lower=24, upper=44, step_increment=1)
-    h_row = Adw.SpinRow(
-        title="Bar Height (px)",
-        subtitle="Slim default is 28 px (30 px when Weather is stacked above Time)",
-        adjustment=h_adj,
+    style_group.add(
+        make_slider_row(
+            "Background Opacity",
+            "Lower values reveal more blur behind the bar",
+            0.25,
+            1.0,
+            0.05,
+            float(wb.get("transparency", 0.78)),
+            lambda v: (wb.__setitem__("transparency", round(v, 2)), mark_dirty(), refresh_preview()),
+            fmt=lambda v: f"{int(round(v * 100))}%",
+            icon_name="preferences-color-symbolic",
+        )
     )
 
-    def on_h_change(r: Adw.SpinRow, _p: Any) -> None:
-        wb["height"] = int(r.get_value())
-        mark_dirty()
-        refresh_preview()
-
-    h_row.connect("notify::value", on_h_change)
-    style_group.add(h_row)
-
-    # Max workspaces (default 8, lowerable down to 1 or up to 10 — synced with Hyprland Super+1..N)
-    ws_adj = Gtk.Adjustment(value=int(wb.get("max_workspaces", 8)), lower=1, upper=10, step_increment=1)
-    ws_row = Adw.SpinRow(
-        title="Workspaces Count (1–10)",
-        subtitle="Defaults to 8; lower or raise anytime (syncs Super + 1..0 binds in Hyprland)",
-        adjustment=ws_adj,
+    style_group.add(
+        make_slider_row(
+            "Bar Height",
+            "Slim default is 28 px (30 px with stacked weather)",
+            24,
+            44,
+            1,
+            int(wb.get("height", 28)),
+            lambda v: (wb.__setitem__("height", int(round(v))), mark_dirty(), refresh_preview()),
+            fmt=lambda v: f"{int(round(v))} px",
+            icon_name="zoom-fit-best-symbolic",
+        )
     )
 
-    def on_ws_change(r: Adw.SpinRow, _p: Any) -> None:
-        wb["max_workspaces"] = int(r.get_value())
-        mark_dirty()
-        refresh_preview()
+    style_group.add(
+        make_slider_row(
+            "Workspaces",
+            "Syncs Super + 1..0 binds in Hyprland",
+            1,
+            10,
+            1,
+            int(wb.get("max_workspaces", 8)),
+            lambda v: (wb.__setitem__("max_workspaces", int(round(v))), mark_dirty(), refresh_preview()),
+            fmt=lambda v: f"{int(round(v))}",
+            icon_name="view-grid-symbolic",
+        )
+    )
+    tab_style.add(style_group)
 
-    ws_row.connect("notify::value", on_ws_change)
-    style_group.add(ws_row)
-    page.add(style_group)
-
-    # ── 3. Interactive 2-Box Drag-and-Drop Module Builder ─────────────────────
+    # ── Tab 2: Drag & Drop Module Builder ─────────────────────────────────────
+    tab_mods = Adw.PreferencesPage(title="Modules", icon_name="view-app-grid-symbolic")
     dnd_group = Adw.PreferencesGroup(
-        title="Bar Modules (Drag & Drop)",
-        description="Drag modules (including CPU, RAM, GPU, Search, Settings, Weather, Cava) between Active Bar and Unused Modules.",
+        description="Drag modules between zones or click + / × to add or remove items.",
     )
 
-    # Box 1: Active Bar (Left/Top | Center | Right/Bottom)
     active_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     active_frame.add_css_class("pee-card")
-    active_hdr = Gtk.Label(label="Active Bar Modules (Left / Top  |  Center  |  Right / Bottom)", xalign=0)
+    active_hdr = Gtk.Label(label="Active Bar Zones", xalign=0)
     active_hdr.add_css_class("heading")
     active_frame.append(active_hdr)
 
     zones_grid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     zones_grid.set_homogeneous(True)
 
-    # Box 2: Unused Modules Pool
     unused_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     unused_frame.add_css_class("pee-card")
-    unused_hdr = Gtk.Label(label="Unused Modules (Drag in to add CPU, RAM, GPU, Media, Cava, etc.)", xalign=0)
+    unused_hdr = Gtk.Label(label="Available Modules", xalign=0)
     unused_hdr.add_css_class("heading")
     unused_frame.append(unused_hdr)
 
@@ -336,14 +320,14 @@ def build_waybar_page(
         chip.append(lbl)
 
         if current_zone != "unused":
-            rm_btn = Gtk.Button(icon_name="window-close-symbolic", tooltip_text="Move to Unused Modules")
+            rm_btn = Gtk.Button(icon_name="window-close-symbolic", tooltip_text="Remove from Bar")
             rm_btn.add_css_class("flat")
             rm_btn.add_css_class("dnd-chip-btn")
             rm_btn.set_valign(Gtk.Align.CENTER)
             rm_btn.connect("clicked", lambda *_: move_module(mod_id, "unused"))
             chip.append(rm_btn)
         else:
-            add_btn = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Add to Waybar")
+            add_btn = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Add to Bar")
             add_btn.add_css_class("flat")
             add_btn.add_css_class("dnd-chip-btn")
             add_btn.set_valign(Gtk.Align.CENTER)
@@ -394,18 +378,18 @@ def build_waybar_page(
     wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     wrapper.append(active_frame)
     wrapper.append(unused_frame)
-
-    apply_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    apply_row.set_halign(Gtk.Align.END)
-    apply_btn = Gtk.Button(label="Apply Waybar Changes")
-    apply_btn.add_css_class("suggested-action")
-    apply_btn.connect("clicked", lambda *_: apply_now())
-    apply_row.append(apply_btn)
-    wrapper.append(apply_row)
-
     dnd_group.add(wrapper)
-    page.add(dnd_group)
+    tab_mods.add(dnd_group)
 
     rebuild_dnd()
     refresh_preview()
-    return page
+
+    tabs = make_page_tabs(
+        [
+            ("style", "Style & Position", "preferences-desktop-display-symbolic", tab_style),
+            ("modules", "Modules", "view-app-grid-symbolic", tab_mods),
+        ],
+        initial_tab="style",
+    )
+    root.append(tabs)
+    return root
