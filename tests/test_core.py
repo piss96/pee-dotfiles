@@ -634,9 +634,48 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertIn("pee-cpupower-helper", perf_script)
         self.assertIn("ignore_ppc=1", perf_script)
         self.assertIn("cpupower.service", perf_script)
+        self.assertIn("systemctl mask power-profiles-daemon.service", perf_script)
 
-        # 4. Compact Waybar + Propo font + Matugen specificity + Smaller Launcher + 5 positions + Smart Gaps
+        # 3b. Verify power-profiles-daemon & powerprofilesctl are fully replaced by cpupower
+        from pee.settings import WAYBAR_MODULE_CATALOG, load_settings
+
+        self.assertIn("custom/cpupower", WAYBAR_MODULE_CATALOG)
+        self.assertNotIn("power-profiles-daemon", WAYBAR_MODULE_CATALOG)
+        self.assertNotIn("powerprofilesctl", (REPO_ROOT / "lib" / "pee" / "perf_manager.py").read_text(encoding="utf-8"))
+        self.assertNotIn("powerprofilesctl", (REPO_ROOT / "lib" / "pee" / "backup.py").read_text(encoding="utf-8"))
+        inst_src = (REPO_ROOT / "install.sh").read_text(encoding="utf-8")
+        # Not in ALL_PACMAN_PKGS, and explicitly disabled/masked if previously present
+        pkg_section = inst_src.split("ALL_PACMAN_PKGS=(", 1)[1].split(")", 1)[0]
+        self.assertNotIn("power-profiles-daemon", pkg_section)
+        self.assertIn("systemctl mask power-profiles-daemon.service", inst_src)
+
+        # Legacy settings migration replaces power-profiles-daemon -> custom/cpupower
+        legacy_settings = self.tmp_path / "legacy-settings.json"
+        legacy_settings.write_text(
+            json.dumps({"waybar": {"modules_right": ["battery", "power-profiles-daemon", "custom/notification"]}}),
+            encoding="utf-8",
+        )
+        migrated = load_settings(legacy_settings)
+        self.assertIn("custom/cpupower", migrated["waybar"]["modules_right"])
+        self.assertNotIn("power-profiles-daemon", migrated["waybar"]["modules_right"])
+
+        # pee-perf waybar emits valid JSON for custom/cpupower
+        wb_perf = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "bin" / "pee-perf"), "waybar"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        wb_perf_data = json.loads(wb_perf.stdout)
+        self.assertIn("text", wb_perf_data)
+        self.assertIn("tooltip", wb_perf_data)
+        self.assertIn(wb_perf_data["class"], ("performance", "balanced", "power-saver"))
+
+        # 4. Compact Caelestia Waybar + Propo font + Matugen Material 3 + Smaller Launcher + Ultra-small gaps + 6px rounding
         self.assertEqual(s["waybar"]["height"], 28)
+        self.assertAlmostEqual(s["waybar"]["transparency"], 0.78)
+        self.assertEqual(s["home"]["corner_rounding"], 6)
+        self.assertFalse(s["home"]["smart_gaps"])
         self.assertEqual(s["launcher"]["width"], 520)
         self.assertEqual(s["launcher"]["height"], 380)
         self.assertEqual(s["launcher"]["position"], "center")
@@ -647,26 +686,61 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
 
         matugen_wb = (REPO_ROOT / "config" / "matugen" / "templates" / "waybar.css").read_text(encoding="utf-8")
         self.assertIn("window#waybar #workspaces button.active", matugen_wb)
+        self.assertIn("window#waybar #custom-cpupower.performance", matugen_wb)
+        self.assertIn("@define-color pee_surface_high", matugen_wb)
         self.assertNotIn(":root {", matugen_wb)
 
+        # Clamped browser download / portal / modal dialogs so Save/Cancel buttons are never hidden off-screen
         wr = (REPO_ROOT / "config" / "hypr" / "lua" / "windowrules.lua").read_text(encoding="utf-8")
         self.assertNotIn("suppress-maximize-events", wr)
+        self.assertIn('name = "pee-portal-dialogs"', wr)
+        self.assertIn('name = "pee-file-dialogs"', wr)
+        self.assertIn('name = "pee-modal-dialogs"', wr)
+        self.assertIn("modal = true", wr)
+        self.assertIn('max_size = { "monitor_w * 0.78", "monitor_h * 0.80" }', wr)
 
         orig = (gen.HYPR_CONF_D, gen.WAYBAR_DIR)
         try:
             gen.HYPR_CONF_D = self.tmp_path / "hypr" / "lua"
             gen.WAYBAR_DIR = self.tmp_path / "waybar"
+            # Default: ultra-small 2px inner, 0px under top Waybar, 3px left/right/bottom peek, 6px corners
             look_txt = gen.generate_hypr_look(s).read_text(encoding="utf-8")
-            self.assertIn('workspace = "w[tv1]s[false]", gaps_out = 0, gaps_in = 0', look_txt)
+            self.assertIn("gaps_in = 2", look_txt)
+            self.assertIn("gaps_out = { top = 0, right = 3, bottom = 3, left = 3 }", look_txt)
+            self.assertIn("rounding = 6", look_txt)
             self.assertIn('workspace = "f[1]s[false]", gaps_out = 0, gaps_in = 0', look_txt)
-            self.assertIn("border_size = 0", look_txt)
-            self.assertIn("rounding = 0", look_txt)
+            self.assertNotIn('workspace = "w[tv1]s[false]"', look_txt)
+
+            # Moving Waybar to bottom shifts zero-gap edge to bottom automatically
+            s["waybar"]["position"] = "bottom"
+            look_bottom = gen.generate_hypr_look(s).read_text(encoding="utf-8")
+            self.assertIn("gaps_out = { top = 3, right = 3, bottom = 0, left = 3 }", look_bottom)
+            s["waybar"]["position"] = "top"
+
+            # Enabling optional smart_gaps adds single-window zero-gap rule cleanly
+            s["home"]["smart_gaps"] = True
+            look_sg = gen.generate_hypr_look(s).read_text(encoding="utf-8")
+            self.assertIn('workspace = "w[tv1]s[false]", gaps_out = 0, gaps_in = 0', look_sg)
+            self.assertIn("border_size = 0", look_sg)
+            self.assertIn("rounding = 0", look_sg)
+
             kb_txt = gen.generate_hypr_keybinds(s).read_text(encoding="utf-8")
             self.assertIn('hl.bind("SUPER + M", hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })', kb_txt)
 
-            _wb_cfg, wb_css = gen.generate_waybar(s)
+            wb_cfg, wb_css = gen.generate_waybar(s)
+            wb_json = json.loads(wb_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(wb_json["margin-top"], 2)
+            self.assertEqual(wb_json["margin-bottom"], 0)
+            self.assertEqual(wb_json["margin-left"], 3)
+            self.assertEqual(wb_json["margin-right"], 3)
+            self.assertIn("custom/cpupower", wb_json)
+            self.assertNotIn("power-profiles-daemon", wb_json)
             css_txt = wb_css.read_text(encoding="utf-8")
             self.assertIn("JetBrainsMono Nerd Font Propo", css_txt)
+            self.assertIn("border-radius: 999px;", css_txt)
+            self.assertIn("#workspaces button:not(.empty)", css_txt)
+            self.assertIn("#custom-cpupower.performance", css_txt)
+            self.assertNotIn("#power-profiles-daemon", css_txt)
             self.assertIn(".modules-left", css_txt)
         finally:
             gen.HYPR_CONF_D, gen.WAYBAR_DIR = orig

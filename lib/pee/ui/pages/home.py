@@ -492,9 +492,9 @@ def build_home_page(
     )
 
     smart_gaps_sw = Adw.SwitchRow(
-        title="Smart Gaps (Zero-Gap Single & Maximized Windows)",
-        subtitle="Removes outer gap, border & rounding when 1 window is open or maximized (Super + M)",
-        active=bool(home.get("smart_gaps", True)),
+        title="Zero-Gap Single Window (Smart Gaps)",
+        subtitle="Removes the ultra-small 3px outer edge gap when only 1 window is open (maximized windows always use 0px)",
+        active=bool(home.get("smart_gaps", False)),
     )
     smart_gaps_sw.connect("notify::active", lambda r, *_: (home.__setitem__("smart_gaps", r.get_active()), mark_dirty()))
     bt_group.add(smart_gaps_sw)
@@ -591,8 +591,12 @@ def build_home_page(
         )
     )
 
-    round_adj = Gtk.Adjustment(value=int(home.get("corner_rounding", 14)), lower=0, upper=24, step_increment=1)
-    round_row = Adw.SpinRow(title="Window Corner Rounding (px)", adjustment=round_adj)
+    round_adj = Gtk.Adjustment(value=int(home.get("corner_rounding", 6)), lower=0, upper=24, step_increment=1)
+    round_row = Adw.SpinRow(
+        title="Window Corner Rounding (px)",
+        subtitle="Default: 6 px crisp subtle radius",
+        adjustment=round_adj,
+    )
     round_row.connect("notify::value", lambda r, *_: (home.__setitem__("corner_rounding", int(r.get_value())), mark_dirty()))
     bt_group.add(round_row)
 

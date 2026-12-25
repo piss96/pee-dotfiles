@@ -402,25 +402,25 @@ window.pee-app-window button.suggested-action:hover {{
     border-color: transparent;
 }}
 
-/* ── Waybar Showcase Preview ──────────────────────────────────────────────── */
+/* ── Waybar Showcase Preview (Caelestia Material 3 Pill Style) ────────────── */
 .waybar-showcase-stage {{
     background: linear-gradient(135deg, #161926 0%, #1d1e2e 52%, #24192d 100%);
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 14px;
-    padding: 12px;
+    padding: 10px 10px 12px 10px;
     min-height: 92px;
 }}
 
 .waybar-showcase-bar {{
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.07);
     padding: 3px 6px;
     min-height: 28px;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
 }}
 
 .waybar-showcase-float {{
-    border-radius: 11px;
-    margin: 2px 6px;
+    border-radius: 999px;
+    margin: 2px 3px 0px 3px;
 }}
 
 .waybar-showcase-fill {{
@@ -429,11 +429,11 @@ window.pee-app-window button.suggested-action:hover {{
 }}
 
 .waybar-pill {{
-    background-color: rgba(255, 255, 255, 0.08);
+    background-color: rgba(255, 255, 255, 0.07);
     color: #eef1f8;
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    border-radius: 7px;
-    padding: 2px 7px;
+    border: none;
+    border-radius: 999px;
+    padding: 2px 8px;
     font-family: "Inter", "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", sans-serif;
     font-size: 10.5px;
     font-weight: 600;
@@ -442,7 +442,7 @@ window.pee-app-window button.suggested-action:hover {{
 .waybar-pill-accent {{
     background-color: {accent};
     color: #111116;
-    border-color: transparent;
+    font-weight: 800;
 }}
 
 /* ── Drag-and-drop Module Boxes ───────────────────────────────────────────── */

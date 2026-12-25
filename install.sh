@@ -217,7 +217,7 @@ if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
         gpu-screen-recorder wf-recorder
         pipewire wireplumber pipewire-pulse
         network-manager-applet blueman pavucontrol
-        power-profiles-daemon cpupower fastfetch
+        cpupower fastfetch
         # Lightweight low-RAM & responsiveness daemons (<2 MB total!)
         zram-generator earlyoom ananicy-cpp
         # Portals, Keyring & lightweight Nautilus polish (no 250MB sushi/WebKit or Samba bloat!)
@@ -296,6 +296,11 @@ EOF
         fi
         sudo mkdir -p /etc/modprobe.d 2>/dev/null || true
         printf 'options processor ignore_ppc=1\n' | sudo tee /etc/modprobe.d/99-pee-cpupower.conf >/dev/null 2>&1 || true
+        sudo systemctl disable --now power-profiles-daemon.service 2>/dev/null || true
+        sudo systemctl mask power-profiles-daemon.service 2>/dev/null || true
+        if pacman -Q power-profiles-daemon >/dev/null 2>&1; then
+            sudo pacman -R --noconfirm power-profiles-daemon 2>/dev/null || true
+        fi
         sudo /usr/local/bin/pee-cpupower-helper performance >/dev/null 2>&1 || true
     fi
     sudo sysctl --system >/dev/null 2>&1 || true

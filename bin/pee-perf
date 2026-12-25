@@ -13,15 +13,25 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
-from pee.perf_manager import build_apply_script, cycle_power_profile, get_optimization_status, set_power_profile
+from pee.perf_manager import (
+    build_apply_script,
+    cycle_power_profile,
+    get_cpu_governor_info,
+    get_optimization_status,
+    set_power_profile,
+)
 from pee.settings import load_settings, save_settings
+
+
+def _refresh_waybar_cpupower() -> None:
+    subprocess.run(["pkill", "-RTMIN+10", "waybar"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="pee-dotfiles performance optimizer")
     parser.add_argument(
         "action",
-        choices=["status", "apply", "cycle-power-profile", "set-profile"],
+        choices=["status", "waybar", "apply", "cycle-power-profile", "set-profile"],
         default="status",
         nargs="?",
     )
@@ -32,6 +42,19 @@ def main() -> int:
         print(json.dumps(get_optimization_status(), indent=2))
         return 0
 
+    if args.action == "waybar":
+        info = get_cpu_governor_info()
+        prof = str(info.get("inferred_profile", "performance"))
+        icons = {"performance": "󰓅", "balanced": "󰾅", "power-saver": "󰾆"}
+        gov = str(info.get("governor", "unknown"))
+        mhz = int(info.get("max_mhz", 0))
+        hw_mhz = int(info.get("hw_max_mhz", 0))
+        clock_line = f"\nMax Clock: {mhz} / {hw_mhz} MHz" if hw_mhz else ""
+        ppc_line = "\nACPI _PPC: Unlocked" if info.get("ignore_ppc") else ""
+        tooltip = f"cpupower: {prof} ({gov}){clock_line}{ppc_line}\nClick to cycle governor"
+        print(json.dumps({"text": icons.get(prof, ""), "tooltip": tooltip, "class": prof}))
+        return 0
+
     if args.action == "set-profile":
         target = args.profile or str(load_settings().get("home", {}).get("power_profile", "performance"))
         ok, detail = set_power_profile(target)
@@ -39,6 +62,7 @@ def main() -> int:
             settings = load_settings()
             settings["home"]["power_profile"] = target
             save_settings(settings)
+            _refresh_waybar_cpupower()
         print(f"{target}: {detail}")
         return 0 if ok else 1
 
@@ -48,6 +72,7 @@ def main() -> int:
         if new_profile != "unavailable":
             settings["home"]["power_profile"] = new_profile
             save_settings(settings)
+            _refresh_waybar_cpupower()
             if shutil.which("notify-send"):
                 subprocess.Popen(
                     ["notify-send", "-a", "pee-dotfiles", "CPU Governor (cpupower)", f"Switched to {new_profile}"]
@@ -64,6 +89,8 @@ def main() -> int:
         try:
             cmd = ["pkexec", "bash", script_path] if shutil.which("pkexec") else ["sudo", "bash", script_path]
             res = subprocess.run(cmd)
+            if res.returncode == 0:
+                _refresh_waybar_cpupower()
             return res.returncode
         finally:
             Path(script_path).unlink(missing_ok=True)

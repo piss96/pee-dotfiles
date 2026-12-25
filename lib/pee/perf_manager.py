@@ -61,21 +61,10 @@ def get_cpu_governor_info() -> dict[str, Any]:
 
 
 def set_power_profile(profile: str) -> tuple[bool, str]:
-    """Apply CPU power profile via `cpupower` + clock-limit unlock (fallback: powerprofilesctl)."""
+    """Apply CPU power profile exclusively via `cpupower` + clock-limit unlock."""
     target = profile if profile in VALID_PROFILES else "performance"
 
-    # Sync power-profiles-daemon first (if active) so it never overrides cpupower afterward
-    ppd_ok = False
-    if shutil.which("powerprofilesctl"):
-        res = subprocess.run(
-            ["powerprofilesctl", "set", target],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=4,
-        )
-        ppd_ok = res.returncode == 0
-
-    # Preferred path: dedicated root helper invoking `cpupower frequency-set`, EPP/EPB,
+    # Primary path: dedicated root helper invoking `cpupower frequency-set`, EPP/EPB,
     # turbo enable, and ACPI _PPC + scaling_max_freq hardware clock-limit unlock
     if CPUPOWER_HELPER.is_file():
         cmd = [str(CPUPOWER_HELPER), target] if os.geteuid() == 0 else ["sudo", "-n", str(CPUPOWER_HELPER), target]
@@ -99,9 +88,7 @@ def set_power_profile(profile: str) -> tuple[bool, str]:
         except (OSError, subprocess.SubprocessError):
             pass
 
-    if ppd_ok:
-        return True, f"powerprofilesctl ({target})"
-    return False, "unavailable (run 'pee-perf apply' to enable cpupower clock-unlock helper)"
+    return False, "unavailable (run 'pee-perf apply' to install cpupower helper)"
 
 
 def get_optimization_status() -> dict[str, Any]:
@@ -122,15 +109,6 @@ def get_optimization_status() -> dict[str, Any]:
     scx_supported = scx_state_file.exists()
     scx_active = scx_ops_file.read_text(encoding="utf-8", errors="ignore").strip() if scx_ops_file.exists() else "none"
 
-    power_profile = str(gov_info["inferred_profile"])
-    if gov_info["governor"] == "unknown" and shutil.which("powerprofilesctl"):
-        try:
-            power_profile = subprocess.check_output(
-                ["powerprofilesctl", "get"], text=True, stderr=subprocess.DEVNULL, timeout=3
-            ).strip()
-        except (OSError, subprocess.SubprocessError):
-            pass
-
     return {
         "cpu_arch_level": cpu["arch_level"],
         "cpupower_installed": bool(shutil.which("cpupower")),
@@ -149,7 +127,7 @@ def get_optimization_status() -> dict[str, Any]:
         "gamemode_installed": bool(shutil.which("gamemoderun")),
         "scx_supported": scx_supported,
         "scx_active": scx_active or "none",
-        "power_profile": power_profile,
+        "power_profile": str(gov_info["inferred_profile"]),
     }
 
 
@@ -157,11 +135,6 @@ def cycle_power_profile(current_hint: str | None = None) -> str:
     """Cycle CPU power profile (power-saver -> balanced -> performance) using cpupower."""
     gov_info = get_cpu_governor_info()
     current = current_hint if current_hint in VALID_PROFILES else str(gov_info["inferred_profile"])
-    if gov_info["governor"] == "unknown" and not current_hint and shutil.which("powerprofilesctl"):
-        try:
-            current = subprocess.check_output(["powerprofilesctl", "get"], text=True, timeout=3).strip()
-        except (OSError, subprocess.SubprocessError):
-            current = "balanced"
     next_idx = (VALID_PROFILES.index(current) + 1) % len(VALID_PROFILES) if current in VALID_PROFILES else 2
     target = VALID_PROFILES[next_idx]
     ok, _msg = set_power_profile(target)
@@ -208,6 +181,8 @@ def build_apply_script(settings: dict[str, Any]) -> str:
             lines.append("rm -f /etc/modprobe.d/99-pee-cpupower.conf")
         lines.extend(
             [
+                "systemctl disable --now power-profiles-daemon.service 2>/dev/null || true",
+                "systemctl mask power-profiles-daemon.service 2>/dev/null || true",
                 f"/usr/local/bin/pee-cpupower-helper {profile} || true",
                 "systemctl enable --now cpupower.service 2>/dev/null || true",
             ]

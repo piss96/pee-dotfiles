@@ -40,7 +40,7 @@ WAYBAR_MODULE_CATALOG: dict[str, dict[str, str]] = {
     "custom/cava": {"label": "Audio Visualizer (Cava)", "icon": "󰺢", "preview": "▂▅▇▃▆"},
     "custom/nightlight": {"label": "Blue Light Toggle", "icon": "", "preview": ""},
     "hyprland/window": {"label": "Active Window", "icon": "", "preview": "Kitty"},
-    "power-profiles-daemon": {"label": "Power Profile Icon", "icon": "", "preview": ""},
+    "custom/cpupower": {"label": "CPU Governor (cpupower)", "icon": "󰓅", "preview": "󰓅"},
     "custom/power": {"label": "Power Menu", "icon": "⏻", "preview": "⏻"},
 }
 
@@ -168,9 +168,9 @@ def get_default_settings() -> dict[str, Any]:
             "kitty_opacity": 0.82,
             "window_active_opacity": 0.96,
             "window_inactive_opacity": 0.90,
-            "corner_rounding": 14,
+            "corner_rounding": 6,
             "border_size": 1,
-            "smart_gaps": True,
+            "smart_gaps": False,
             "fastfetch_logo_mode": "default",  # default | image | ascii
             "fastfetch_logo_path": "",
             "keybinds": get_default_keybinds(),
@@ -249,7 +249,7 @@ def get_default_settings() -> dict[str, Any]:
         "waybar": {
             "position": "top",  # top | bottom | left | right
             "mode": "float",  # fill | float | autohide-float | autohide-fill
-            "transparency": 0.62,
+            "transparency": 0.78,
             "max_workspaces": 8,
             "height": 28,
             "width": 36,
@@ -374,7 +374,20 @@ def load_settings(path: Path | None = None) -> dict[str, Any]:
             user_data = json.load(fh)
         if not isinstance(user_data, dict):
             return defaults
-        return _deep_merge(defaults, user_data)
+        merged = _deep_merge(defaults, user_data)
+        # Auto-migrate removed power-profiles-daemon Waybar module to cpupower
+        wb = merged.get("waybar")
+        if isinstance(wb, dict):
+            for zone_key in ("modules_left", "modules_center", "modules_right"):
+                mods = wb.get(zone_key)
+                if isinstance(mods, list) and "power-profiles-daemon" in mods:
+                    migrated: list[str] = []
+                    for m in mods:
+                        nm = "custom/cpupower" if m == "power-profiles-daemon" else m
+                        if nm not in migrated:
+                            migrated.append(nm)
+                    wb[zone_key] = migrated
+        return merged
     except (OSError, json.JSONDecodeError):
         return defaults
 

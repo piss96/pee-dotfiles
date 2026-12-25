@@ -80,7 +80,7 @@ def build_waybar_page(
         mode = str(wb.get("mode", "float"))
         is_float = mode in ("float", "autohide-float")
         is_auto = mode in ("autohide-float", "autohide-fill")
-        alpha = float(wb.get("transparency", 0.85))
+        alpha = float(wb.get("transparency", 0.78))
         max_ws = int(wb.get("max_workspaces", 8))
 
         # Orient miniature bar & anchor to matching edge of preview desktop canvas
@@ -205,7 +205,7 @@ def build_waybar_page(
     alpha_row = Adw.ActionRow(title="Background Opacity / Transparency", subtitle="Lower = more transparent")
     alpha_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 1.0, 0.05)
     alpha_scale.set_size_request(150, -1)
-    alpha_scale.set_value(float(wb.get("transparency", 0.62)))
+    alpha_scale.set_value(float(wb.get("transparency", 0.78)))
     alpha_scale.set_draw_value(True)
     alpha_scale.set_valign(Gtk.Align.CENTER)
 
@@ -320,7 +320,7 @@ def build_waybar_page(
         "custom/notification": "Alerts",
         "custom/cava": "Cava",
         "custom/nightlight": "Blue Light",
-        "power-profiles-daemon": "Power",
+        "custom/cpupower": "CPU Power",
     }
 
     def make_chip(mod_id: str, current_zone: str) -> Gtk.Widget:
