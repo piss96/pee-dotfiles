@@ -83,3 +83,100 @@ def is_layer_shell_available(ls_mod: Any | None) -> bool:
         return bool(ls_mod.is_supported())
     except Exception:
         return False
+
+
+def clean_launch_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Return an environment stripped of gtk4-layer-shell LD_PRELOAD hooks.
+
+    `libgtk4-layer-shell` links libgtk-4 and interposes libwayland-client. If child
+    processes inherit that LD_PRELOAD, GTK3 / Electron / Chromium apps (Discord,
+    VS Code, Spotify, Steam, Flatpaks) immediately abort on startup.
+    """
+    env = dict(os.environ if base_env is None else base_env)
+    env.pop("PEE_LS_PRELOADED", None)
+
+    raw_preload = env.get("LD_PRELOAD", "")
+    if raw_preload:
+        kept: list[str] = []
+        for chunk in raw_preload.replace(" ", ":").split(":"):
+            tok = chunk.strip()
+            if not tok or "gtk4-layer-shell" in tok or "layer-shell" in tok:
+                continue
+            kept.append(tok)
+        if kept:
+            env["LD_PRELOAD"] = ":".join(kept)
+        else:
+            env.pop("LD_PRELOAD", None)
+    return env
+
+
+def spawn_detached(
+    cmd: str | list[str],
+    *,
+    cwd: str | None = None,
+    terminal: bool = False,
+) -> bool:
+    """Launch an application cleanly detached from any layer-shell parent process."""
+    import shlex
+    import shutil
+    import subprocess
+    from pathlib import Path as _Path
+
+    env = clean_launch_env()
+    run_cwd = cwd if (cwd and _Path(cwd).is_dir()) else None
+
+    if isinstance(cmd, list):
+        argv = list(cmd)
+        raw_cmd = shlex.join(argv) if argv else ""
+    else:
+        raw_cmd = cmd.strip()
+        if not raw_cmd:
+            return False
+        try:
+            argv = shlex.split(raw_cmd)
+        except ValueError:
+            argv = []
+
+    # Peel off leading KEY=VALUE environment assignments (common in .desktop Exec lines)
+    while argv and "=" in argv[0] and not argv[0].startswith((".", "/", "-")):
+        k, v = argv[0].split("=", 1)
+        if k and k.replace("_", "").isalnum() and not k[0].isdigit():
+            env[k] = v
+            argv.pop(0)
+        else:
+            break
+
+    if terminal and argv:
+        term_bin = shutil.which("pee-terminal") or shutil.which("kitty") or "kitty"
+        argv = [term_bin, "-e", *argv]
+
+    popen_kwargs: dict[str, Any] = {
+        "env": env,
+        "cwd": run_cwd,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+        "start_new_session": True,
+    }
+
+    if argv:
+        try:
+            subprocess.Popen(argv, **popen_kwargs)
+            return True
+        except OSError:
+            pass
+
+    if raw_cmd:
+        try:
+            shell_cmd = raw_cmd
+            if terminal:
+                term_bin = shutil.which("pee-terminal") or shutil.which("kitty") or "kitty"
+                subprocess.Popen([term_bin, "-e", "sh", "-c", shell_cmd], **popen_kwargs)
+            else:
+                subprocess.Popen(["sh", "-c", shell_cmd], **popen_kwargs)
+            return True
+        except OSError:
+            return False
+    return False
+

@@ -7,7 +7,7 @@ hl.window_rule({
     float = true,
     -- Percent-based sizing so the window never overflows smaller/scaled displays
     -- (fixed px sizes clip rows & controls when the monitor uses fractional scale)
-    size = { "monitor_w * 0.72", "monitor_h * 0.82" },
+    size = { "monitor_w * 0.78", "monitor_h * 0.84" },
     center = true,
 })
 
@@ -181,9 +181,3 @@ hl.window_rule({
     idle_inhibit = "fullscreen",
 })
 
--- Prevent maximize spam from misbehaving apps
-hl.window_rule({
-    name = "suppress-maximize-events",
-    match = { class = ".*" },
-    suppress_event = "maximize",
-})

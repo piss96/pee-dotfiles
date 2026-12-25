@@ -10,6 +10,7 @@ hl.bind("SUPER + Print", hl.dsp.exec_cmd("pee-screenshot"), { description = "Cap
 hl.bind("SUPER + Return", hl.dsp.exec_cmd("pee-terminal"), { description = "Terminal (Kitty)" })
 hl.bind("SUPER + E", hl.dsp.exec_cmd("nautilus"), { description = "File Manager (Nautilus)" })
 hl.bind("SUPER + F", hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" }), { description = "Toggle Fullscreen" })
+hl.bind("SUPER + M", hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" }), { description = "Toggle Maximize (Zero-Gap)" })
 hl.bind("SUPER + V", hl.dsp.window.float({ action = "toggle" }), { description = "Toggle Floating Window" })
 hl.bind("SUPER + L", hl.dsp.exec_cmd("hyprlock"), { description = "Lock Screen" })
 hl.bind("SUPER + X", hl.dsp.exec_cmd("pee-power-menu"), { description = "Power Menu" })

@@ -56,21 +56,21 @@ def build_home_page(
     hero_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
     hero_card.add_css_class("pee-hero-card")
 
-    # Fixed-size circular frame: the Picture is clipped inside a square box so a
-    # tall/wide image can never stretch the widget or break the hero row layout
+    # Fixed-size circular frame: centered 1:1 square clipped via Gtk.Overflow.HIDDEN
+    # so non-square avatars always render as a crisp circle (never an oval)
     avatar_frame = Gtk.Box()
-    avatar_frame.set_size_request(84, 84)
-    avatar_frame.set_halign(Gtk.Align.START)
-    avatar_frame.set_valign(Gtk.Align.START)
+    avatar_frame.set_size_request(80, 80)
+    avatar_frame.set_halign(Gtk.Align.CENTER)
+    avatar_frame.set_valign(Gtk.Align.CENTER)
+    avatar_frame.set_overflow(Gtk.Overflow.HIDDEN)
     avatar_frame.add_css_class("pee-avatar-frame")
 
     avatar_img = Gtk.Picture()
     avatar_img.set_content_fit(Gtk.ContentFit.COVER)
-    avatar_img.set_overflow(Gtk.Overflow.HIDDEN)
     avatar_img.set_halign(Gtk.Align.FILL)
     avatar_img.set_valign(Gtk.Align.FILL)
-    avatar_img.set_hexpand(False)
-    avatar_img.set_vexpand(False)
+    avatar_img.set_hexpand(True)
+    avatar_img.set_vexpand(True)
     avatar_img.add_css_class("pee-avatar")
     avatar_frame.append(avatar_img)
 
@@ -92,7 +92,8 @@ def build_home_page(
     host_name = socket.gethostname()
     title_lbl = Gtk.Label(label=f"Welcome back, {user_name}", xalign=0)
     title_lbl.add_css_class("title-2")
-    sub_lbl = Gtk.Label(label=f"{host_name}  •  Hyprland Desktop  •  Avatar syncs to Hyprlock & Liquid Glass Greeter", xalign=0)
+    title_lbl.set_ellipsize(3)
+    sub_lbl = Gtk.Label(label=f"{host_name}  •  Hyprland Desktop  •  Avatar syncs to Hyprlock & Greeter", xalign=0)
     sub_lbl.add_css_class("dim-label")
     sub_lbl.set_ellipsize(3)
 
@@ -111,7 +112,7 @@ def build_home_page(
     wx_hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
     wx_hero.add_css_class("pee-stat-card")
     wx_hero.set_valign(Gtk.Align.CENTER)
-    wx_hero.set_size_request(196, -1)
+    wx_hero.set_size_request(184, -1)
 
     wx_hero_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     wx_temp_lbl = Gtk.Label(label="--°", xalign=0)
@@ -158,11 +159,13 @@ def build_home_page(
         dialog.open(window, None, done)
 
     pick_avatar_btn.connect("clicked", on_pick_avatar)
-    hero_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    hero_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     hero_wrap.append(hero_card)
 
-    # Animated 4-Tile Liquid Glass Quick Actions Strip
-    quick_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    # Compact 4-Tile Quick Actions Strip
+    from ..layer_shell import spawn_detached
+
+    quick_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     quick_row.set_homogeneous(True)
     for q_title, q_sub, q_icon, q_cmd in (
         ("Wallpapers", "Super + W", "preferences-desktop-wallpaper-symbolic", ["pee-wallpaper-selector"]),
@@ -172,20 +175,22 @@ def build_home_page(
     ):
         qbtn = Gtk.Button()
         qbtn.add_css_class("pee-quick-tile")
-        qb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        qb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         qico = Gtk.Image.new_from_icon_name(q_icon)
-        qico.set_pixel_size(22)
-        qtxt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        qico.set_pixel_size(20)
+        qtxt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         qt = Gtk.Label(label=q_title, xalign=0)
         qt.add_css_class("heading")
+        qt.set_ellipsize(3)
         qs = Gtk.Label(label=q_sub, xalign=0)
         qs.add_css_class("dim-label")
+        qs.set_ellipsize(3)
         qtxt.append(qt)
         qtxt.append(qs)
         qb.append(qico)
         qb.append(qtxt)
         qbtn.set_child(qb)
-        qbtn.connect("clicked", lambda _b, c=q_cmd: subprocess.Popen(c))
+        qbtn.connect("clicked", lambda _b, c=q_cmd: spawn_detached(c))
         quick_row.append(qbtn)
 
     hero_wrap.append(quick_row)
@@ -384,7 +389,7 @@ def build_home_page(
     preset_labels = [p["label"] for p in KEYBOARD_LAYOUT_PRESETS]
     def_kb_row = Adw.ComboRow(title="Default Keyboard", model=Gtk.StringList.new(preset_labels))
     cur_def = str(home.get("default_keyboard", "us"))
-    def_kb_row.set_selected(preset_ids.index(cur_def) if cur_def in preset_ids else 1)
+    def_kb_row.set_selected(preset_ids.index(cur_def) if cur_def in preset_ids else 0)
     def_kb_row.connect(
         "notify::selected",
         lambda r, *_: (home.__setitem__("default_keyboard", preset_ids[r.get_selected()]), mark_dirty()),
@@ -393,25 +398,26 @@ def build_home_page(
     region_group.add(kb_expander)
     page.add(region_group)
 
-    # ── 5. Power Profile & Appearance / Low-RAM ───────────────────────────────
-    sys_group = Adw.PreferencesGroup(title="Power Profile & Minimalist Theme")
+    # ── 5. Power Profile (cpupower) & Appearance / Low-RAM ────────────────────
+    from ...perf_manager import set_power_profile
+
+    sys_group = Adw.PreferencesGroup(title="CPU Power Profile & Minimalist Theme")
 
     pp_ids = [p[0] for p in POWER_PROFILES]
     pp_labels = [p[1] for p in POWER_PROFILES]
     pp_row = Adw.ComboRow(
-        title="Power Profile",
-        subtitle="Also toggleable directly from the Battery icon on Waybar",
+        title="CPU Power Profile (cpupower)",
+        subtitle="Uses cpupower governor & clock-limit unlock (also cycleable from the Battery pill on Waybar)",
         model=Gtk.StringList.new(pp_labels),
     )
-    cur_pp = str(home.get("power_profile", "balanced"))
-    pp_row.set_selected(pp_ids.index(cur_pp) if cur_pp in pp_ids else 1)
+    cur_pp = str(home.get("power_profile", "performance"))
+    pp_row.set_selected(pp_ids.index(cur_pp) if cur_pp in pp_ids else 2)
 
     def on_pp_changed(r: Adw.ComboRow, _p: Any) -> None:
         val = pp_ids[r.get_selected()]
         home["power_profile"] = val
         mark_dirty()
-        if shutil.which("powerprofilesctl"):
-            subprocess.Popen(["powerprofilesctl", "set", val])
+        threading.Thread(target=set_power_profile, args=(val,), daemon=True).start()
 
     pp_row.connect("notify::selected", on_pp_changed)
     sys_group.add(pp_row)
@@ -427,17 +433,17 @@ def build_home_page(
     matugen_sw = Adw.SwitchRow(
         title="Auto-Theme from Wallpaper (Matugen)",
         subtitle="Automatically adapts Hyprland borders, Waybar, and Kitty accents to your active wallpaper",
-        active=bool(home.get("auto_theme_matugen", False)),
+        active=bool(home.get("auto_theme_matugen", True)),
     )
     matugen_sw.connect("notify::active", lambda r, *_: (home.__setitem__("auto_theme_matugen", r.get_active()), mark_dirty()))
     sys_group.add(matugen_sw)
 
-    # Curated Accent Color Swatches (applies to 1px Hyprland border, Waybar, SwayNC & ReGreet)
+    # Curated Accent Color Swatches (applies to 1px Hyprland border, Waybar, SwayNC & Greeter)
     accent_row = Adw.ActionRow(
         title="Accent Color",
         subtitle=f"Current: {home.get('accent_color', '#89b4fa')} (used when Matugen auto-theme is off)",
     )
-    sw_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    sw_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
     sw_box.set_valign(Gtk.Align.CENTER)
     accent_btns: dict[str, Gtk.Button] = {}
     cur_acc = str(home.get("accent_color", "#89b4fa")).lower()
@@ -479,15 +485,23 @@ def build_home_page(
 
     page.add(sys_group)
 
-    # ── 5b. Blur & Transparency (Hyprland + Kitty Terminal) ───────────────────
+    # ── 5b. Window Layout, Blur & Transparency (Hyprland + Kitty Terminal) ────
     bt_group = Adw.PreferencesGroup(
-        title="Blur & Transparency",
-        description="Frosted-glass blur and opacity for Hyprland windows and Kitty terminal (transparent by default).",
+        title="Window Scaling, Blur & Transparency",
+        description="Zero-gap maximized scaling, blur, and opacity for Hyprland windows and Kitty terminal.",
     )
+
+    smart_gaps_sw = Adw.SwitchRow(
+        title="Smart Gaps (Zero-Gap Single & Maximized Windows)",
+        subtitle="Removes outer gap, border & rounding when 1 window is open or maximized (Super + M)",
+        active=bool(home.get("smart_gaps", True)),
+    )
+    smart_gaps_sw.connect("notify::active", lambda r, *_: (home.__setitem__("smart_gaps", r.get_active()), mark_dirty()))
+    bt_group.add(smart_gaps_sw)
 
     blur_sw = Adw.SwitchRow(
         title="Window Background Blur",
-        subtitle="Applies smooth Hyprland frosted blur behind transparent surfaces (Kitty, Waybar, Dock)",
+        subtitle="Applies smooth Hyprland blur behind transparent surfaces (Kitty, Waybar, Dock)",
         active=bool(home.get("blur_enabled", True)),
     )
     blur_sw.connect("notify::active", lambda r, *_: (home.__setitem__("blur_enabled", r.get_active()), mark_dirty()))
@@ -506,7 +520,7 @@ def build_home_page(
     ) -> Adw.ActionRow:
         row = Adw.ActionRow(title=title, subtitle=subtitle)
         sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
-        sc.set_size_request(180, -1)
+        sc.set_size_request(145, -1)
         sc.set_digits(0 if as_int else digits)
         sc.set_draw_value(True)
         sc.set_valign(Gtk.Align.CENTER)
@@ -540,15 +554,15 @@ def build_home_page(
             1,
             16,
             1,
-            5,
+            8,
             as_int=True,
         )
     )
 
-    passes_adj = Gtk.Adjustment(value=int(home.get("blur_passes", 2)), lower=1, upper=4, step_increment=1)
+    passes_adj = Gtk.Adjustment(value=int(home.get("blur_passes", 3)), lower=1, upper=4, step_increment=1)
     passes_row = Adw.SpinRow(
         title="Blur Smoothness (Passes)",
-        subtitle="2 passes gives smooth glass at very low GPU cost",
+        subtitle="2–3 passes gives smooth glass at very low GPU cost",
         adjustment=passes_adj,
     )
     passes_row.connect("notify::value", lambda r, *_: (home.__setitem__("blur_passes", int(r.get_value())), mark_dirty()))
@@ -577,7 +591,7 @@ def build_home_page(
         )
     )
 
-    round_adj = Gtk.Adjustment(value=int(home.get("corner_rounding", 12)), lower=0, upper=24, step_increment=1)
+    round_adj = Gtk.Adjustment(value=int(home.get("corner_rounding", 14)), lower=0, upper=24, step_increment=1)
     round_row = Adw.SpinRow(title="Window Corner Rounding (px)", adjustment=round_adj)
     round_row.connect("notify::value", lambda r, *_: (home.__setitem__("corner_rounding", int(r.get_value())), mark_dirty()))
     bt_group.add(round_row)

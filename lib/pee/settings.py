@@ -68,6 +68,14 @@ NOTIFICATION_POSITIONS: list[tuple[str, str]] = [
     ("bottom-right", "Bottom Right"),
 ]
 
+LAUNCHER_POSITIONS: list[tuple[str, str]] = [
+    ("center", "Middle (Center)"),
+    ("top-center", "Top Middle"),
+    ("bottom-center", "Bottom Middle"),
+    ("left-center", "Left Middle"),
+    ("right-center", "Right Middle"),
+]
+
 KEYBOARD_LAYOUT_PRESETS: list[dict[str, str]] = [
     {"id": "us", "label": "English (US)", "xkb": "us", "variant": "", "im": "keyboard-us", "code": "US", "pkg": ""},
     {"id": "gb", "label": "English (UK)", "xkb": "gb", "variant": "", "im": "keyboard-gb", "code": "UK", "pkg": ""},
@@ -111,6 +119,7 @@ KEYBIND_DEFINITIONS: list[dict[str, str]] = [
     {"id": "terminal", "label": "Terminal (Kitty)", "default": "SUPER, Return", "dispatcher": "exec", "arg": "pee-terminal"},
     {"id": "file_manager", "label": "File Manager (Nautilus)", "default": "SUPER, E", "dispatcher": "exec", "arg": "nautilus"},
     {"id": "fullscreen", "label": "Toggle Fullscreen", "default": "SUPER, F", "dispatcher": "fullscreen", "arg": "0"},
+    {"id": "maximize", "label": "Toggle Maximize (Zero-Gap)", "default": "SUPER, M", "dispatcher": "fullscreen", "arg": "1"},
     {"id": "toggle_floating", "label": "Toggle Floating Window", "default": "SUPER, V", "dispatcher": "togglefloating", "arg": ""},
     {"id": "lock_screen", "label": "Lock Screen", "default": "SUPER, L", "dispatcher": "exec", "arg": "hyprlock"},
     {"id": "power_menu", "label": "Power Menu (Lock/Suspend/Reboot)", "default": "SUPER, X", "dispatcher": "exec", "arg": "pee-power-menu"},
@@ -161,6 +170,7 @@ def get_default_settings() -> dict[str, Any]:
             "window_inactive_opacity": 0.90,
             "corner_rounding": 14,
             "border_size": 1,
+            "smart_gaps": True,
             "fastfetch_logo_mode": "default",  # default | image | ascii
             "fastfetch_logo_path": "",
             "keybinds": get_default_keybinds(),
@@ -241,8 +251,8 @@ def get_default_settings() -> dict[str, Any]:
             "mode": "float",  # fill | float | autohide-float | autohide-fill
             "transparency": 0.62,
             "max_workspaces": 8,
-            "height": 34,
-            "width": 40,
+            "height": 28,
+            "width": 36,
             "modules_left": [
                 "custom/search",
                 "custom/settings",
@@ -263,8 +273,8 @@ def get_default_settings() -> dict[str, Any]:
             ],
         },
         "tray": {
-            "icon_size": 16,
-            "spacing": 8,
+            "icon_size": 15,
+            "spacing": 6,
             "reverse_direction": False,
             "show_network_applet": False,
             "show_bluetooth_applet": False,
@@ -273,12 +283,13 @@ def get_default_settings() -> dict[str, Any]:
         },
         "launcher": {
             "default_tab": "applications",  # applications | history | clipboard
+            "position": "center",  # center | top-center | bottom-center | left-center | right-center
             "show_applications": True,
             "show_history": True,
             "show_clipboard": True,
-            "width": 640,
-            "height": 480,
-            "transparency": 0.90,
+            "width": 520,
+            "height": 380,
+            "transparency": 0.92,
             "max_history_items": 40,
             "history_dirs": [
                 str(Path.home() / "Documents"),
@@ -329,6 +340,8 @@ def get_default_settings() -> dict[str, Any]:
             "dxvk_hud": False,
         },
         "performance": {
+            "cpupower_enabled": True,
+            "unlock_cpu_clock_limit": True,
             "zram_enabled": True,
             "sysctl_tuning": True,
             "earlyoom_enabled": True,

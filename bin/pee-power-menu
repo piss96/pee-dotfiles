@@ -13,7 +13,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
 from pee.settings import load_settings
-from pee.ui.layer_shell import is_layer_shell_available, load_layer_shell
+from pee.ui.layer_shell import is_layer_shell_available, load_layer_shell, spawn_detached
 from pee.ui.theme import apply_css
 
 
@@ -75,7 +75,7 @@ def main() -> int:
 
             def run_action(cmd: list[str]) -> None:
                 win.close()
-                subprocess.Popen(cmd, start_new_session=True)
+                spawn_detached(cmd)
 
             dock = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
             dock.add_css_class("power-dock")

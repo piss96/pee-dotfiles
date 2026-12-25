@@ -41,15 +41,12 @@ def build_wallpaper_page(
 
     targets_group = Adw.PreferencesGroup(
         title="Wallpaper Targets",
-        description="Preview and configure wallpapers for Desktop (Steam Wallpaper Engine / GIF / Pictures), Lockscreen, and Greeter.",
+        description="Preview and configure wallpapers for Desktop (Steam Wallpaper Engine / GIF / Pictures), Lockscreen, and Liquid Glass Greeter.",
     )
 
     desk_info = wp.get("desktop", {})
     desk_preview_path = str(desk_info.get("preview") or desk_info.get("source") or "")
-
-    cards_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    cards_row.set_homogeneous(True)
-    cards_row.set_margin_bottom(10)
+    desk_kind = str(desk_info.get("type", "picture")).replace("_", " ").title()
 
     def _set_pic(pic: Gtk.Picture, path_str: str) -> None:
         if path_str and Path(path_str).expanduser().is_file():
@@ -57,20 +54,66 @@ def build_wallpaper_page(
         elif desk_preview_path and Path(desk_preview_path).expanduser().is_file():
             pic.set_filename(str(Path(desk_preview_path).expanduser()))
 
+    # Serpantinum-inspired full-width Hero Desktop Wallpaper Banner
+    hero_overlay = Gtk.Overlay()
+    hero_overlay.set_overflow(Gtk.Overflow.HIDDEN)
+    hero_overlay.add_css_class("pee-wp-hero")
+    hero_overlay.set_margin_bottom(10)
+
+    hero_pic = Gtk.Picture()
+    hero_pic.set_size_request(-1, 168)
+    hero_pic.set_content_fit(Gtk.ContentFit.COVER)
+    hero_pic.set_hexpand(True)
+    _set_pic(hero_pic, desk_preview_path)
+    hero_overlay.set_child(hero_pic)
+
+    hero_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    hero_bar.add_css_class("pee-wp-hero-overlay")
+    hero_bar.set_valign(Gtk.Align.END)
+    hero_bar.set_hexpand(True)
+
+    sel_btn = Gtk.Button(label="Select Wallpaper (Super+W)")
+    sel_btn.add_css_class("suggested-action")
+    sel_btn.set_valign(Gtk.Align.CENTER)
+    sel_btn.connect("clicked", lambda *_: subprocess.Popen(["pee-wallpaper-selector"]))
+    hero_bar.append(sel_btn)
+
+    hero_meta = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    hero_meta.set_hexpand(True)
+    hero_meta.set_valign(Gtk.Align.CENTER)
+    hero_name = str(desk_info.get("title") or (Path(desk_preview_path).name if desk_preview_path else "No desktop wallpaper selected"))
+    hero_t = Gtk.Label(label=f"{hero_name}  •  {desk_kind}", xalign=1.0)
+    hero_t.add_css_class("heading")
+    hero_t.set_ellipsize(3)
+    hero_p = Gtk.Label(label=desk_preview_path or "Press Super + W to browse Wallpapers, GIFs & Steam Workshop", xalign=1.0)
+    hero_p.add_css_class("dim-label")
+    hero_p.set_ellipsize(3)
+    hero_meta.append(hero_t)
+    hero_meta.append(hero_p)
+    hero_bar.append(hero_meta)
+
+    hero_overlay.add_overlay(hero_bar)
+    targets_group.add(hero_overlay)
+
+    # Side-by-side Lockscreen & Greeter Target Cards
+    cards_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    cards_row.set_homogeneous(True)
+    cards_row.set_margin_bottom(10)
+
     def make_target_card(
         title: str,
         badge_txt: str,
         img_path: str,
         btn_label: str,
         on_click: Callable[[Gtk.Button], None],
-        primary: bool = False,
     ) -> tuple[Gtk.Box, Gtk.Picture, Gtk.Label]:
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
         card.add_css_class("pee-stat-card")
 
         pic = Gtk.Picture()
-        pic.set_size_request(160, 96)
+        pic.set_size_request(160, 88)
         pic.set_content_fit(Gtk.ContentFit.COVER)
+        pic.set_overflow(Gtk.Overflow.HIDDEN)
         pic.add_css_class("pee-wp-thumb")
         _set_pic(pic, img_path)
         card.append(pic)
@@ -91,22 +134,9 @@ def build_wallpaper_page(
         card.append(sub)
 
         btn = Gtk.Button(label=btn_label)
-        if primary:
-            btn.add_css_class("suggested-action")
         btn.connect("clicked", on_click)
         card.append(btn)
         return card, pic, sub
-
-    desk_kind = str(desk_info.get("type", "picture")).replace("_", " ").title()
-    desk_card, _desk_pic, _desk_sub = make_target_card(
-        "Desktop",
-        desk_kind,
-        desk_preview_path,
-        "Open Selector (Super+W)",
-        lambda *_: subprocess.Popen(["pee-wallpaper-selector"]),
-        primary=True,
-    )
-    cards_row.append(desk_card)
 
     lock_pic_ref: list[Gtk.Picture] = []
     lock_sub_ref: list[Gtk.Label] = []
@@ -147,7 +177,7 @@ def build_wallpaper_page(
 
     greet_card, greet_pic, greet_sub = make_target_card(
         "Greeter",
-        "ReGreet",
+        "Liquid Glass",
         str(wp.get("greeter") or ""),
         "Choose Image",
         lambda *_: open_target_picker("Greeter Wallpaper", "greeter", "set-greeter", greet_pic_ref, greet_sub_ref),
@@ -163,7 +193,7 @@ def build_wallpaper_page(
         subtitle="Adjust glass translucency across the password capsule and User/Session selector pills",
     )
     greeter_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.15, 0.80, 0.05)
-    greeter_scale.set_size_request(180, -1)
+    greeter_scale.set_size_request(145, -1)
     greeter_scale.set_digits(2)
     greeter_scale.set_draw_value(True)
     greeter_scale.set_valign(Gtk.Align.CENTER)
@@ -223,7 +253,7 @@ def build_wallpaper_page(
     sw_focus = Adw.SwitchRow(
         title="Pause on Focused Application",
         subtitle="Freezes live wallpaper whenever any non-whitelisted window is focused",
-        active=bool(live.get("pause_on_focus", False)),
+        active=bool(live.get("pause_on_focus", True)),
     )
     sw_focus.connect("notify::active", lambda r, *_: (live.__setitem__("pause_on_focus", r.get_active()), mark_dirty()))
     live_group.add(sw_focus)

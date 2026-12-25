@@ -8,46 +8,46 @@
 @define-color pee_surface {{colors.surface.default.hex}};
 @define-color pee_on_surface {{colors.on_surface.default.hex}};
 
-#workspaces button.active {
+window#waybar #workspaces button.active {
     background: @pee_accent;
     color: @pee_accent_dark;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 0 12px alpha(@pee_accent, 0.42);
+    box-shadow: 0 0 8px alpha(@pee_accent, 0.38);
 }
 
-#workspaces button:hover {
-    background: alpha(@pee_accent, 0.28);
+window#waybar #workspaces button:hover {
+    background: alpha(@pee_accent, 0.24);
     color: #ffffff;
 }
 
-#custom-search,
-#custom-settings {
+window#waybar #custom-search,
+window#waybar #custom-settings {
     color: @pee_accent;
-    background: alpha(@pee_accent, 0.22);
-    border-color: alpha(@pee_accent, 0.42);
+    background: alpha(@pee_accent, 0.18);
+    border-color: alpha(@pee_accent, 0.38);
 }
 
-#custom-search:hover,
-#custom-settings:hover {
+window#waybar #custom-search:hover,
+window#waybar #custom-settings:hover {
     background: @pee_accent;
     color: @pee_accent_dark;
 }
 
-#custom-cava {
+window#waybar #custom-cava {
     color: @pee_accent;
 }
 
-#weather-clock #custom-weather {
+window#waybar #weather-clock #custom-weather {
     color: @pee_accent;
 }
 
-#bluetooth.connected {
+window#waybar #bluetooth.connected {
     color: @pee_accent;
 }
 
-#mpris.playing {
-    border-color: alpha(@pee_accent, 0.42);
+window#waybar #mpris.playing {
+    border-color: alpha(@pee_accent, 0.40);
 }
 
-#custom-power:hover {
+window#waybar #custom-power:hover {
     background: alpha(@pee_accent, 0.22);
 }

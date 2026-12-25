@@ -457,6 +457,7 @@ hl = {
     gesture = function(t) assert(type(t) == "table" and type(t.fingers) == "number") end,
     window_rule = function(t) assert(type(t) == "table" and type(t.match) == "table") return { set_enabled = function() end } end,
     layer_rule = function(t) assert(type(t) == "table" and type(t.match) == "table") return { set_enabled = function() end } end,
+    workspace_rule = function(t) assert(type(t) == "table" and type(t.workspace) == "string") end,
     bind = function(keys, action, flags)
         assert(type(keys) == "string" and #keys > 0)
         assert(type(action) == "table" or type(action) == "function")
@@ -564,7 +565,7 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         with mock.patch("shutil.which", side_effect=lambda b: f"/usr/bin/{b}" if b in ("swww", "swww-daemon") else None):
             self.assertEqual(wp_mod.resolve_wallpaper_backend(), ("/usr/bin/swww", "/usr/bin/swww-daemon"))
 
-        # 5. install.sh uses single-pass pacman_install_safe with per-package fallback, ParallelDownloads, awww, papirus-icon-theme
+        # 5. install.sh uses single-pass pacman_install_safe with per-package fallback, ParallelDownloads, awww, papirus-icon-theme, cpupower
         inst = (REPO_ROOT / "install.sh").read_text(encoding="utf-8")
         self.assertIn("pacman_install_safe()", inst)
         self.assertIn("still_missing", inst)
@@ -573,11 +574,102 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertIn("awww", inst)
         self.assertIn("papirus-icon-theme", inst)
         self.assertIn("hyprpolkitagent", inst)
+        self.assertIn("cpupower", inst)
+        self.assertIn("pee-cpupower-helper", inst)
         inst_no_comments = "\n".join(line for line in inst.splitlines() if not line.lstrip().startswith("#"))
         for bloat in ("pipewire-utils", "noto-fonts-extra", "ttf-firacode-nerd", "sushi"):
             self.assertNotIn(bloat, inst_no_comments)
         res = subprocess.run(["bash", "-n", str(REPO_ROOT / "install.sh")], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_launch_isolation_cpupower_smart_gaps_and_compact_ui(self) -> None:
+        import pee.generators as gen
+        from pee.perf_manager import build_apply_script
+        from pee.settings import LAUNCHER_POSITIONS, get_default_settings
+        from pee.ui.launcher_app import clean_desktop_exec
+        from pee.ui.layer_shell import clean_launch_env
+
+        # 1. LD_PRELOAD isolation prevents libgtk4-layer-shell from crashing Discord/Electron/GTK3 apps
+        cleaned = clean_launch_env(
+            {
+                "PATH": "/usr/bin",
+                "LD_PRELOAD": "/usr/lib/libgtk4-layer-shell.so.0:/usr/lib/libgamemodeauto.so.0",
+                "PEE_LS_PRELOADED": "1",
+            }
+        )
+        self.assertNotIn("PEE_LS_PRELOADED", cleaned)
+        self.assertEqual(cleaned.get("LD_PRELOAD"), "/usr/lib/libgamemodeauto.so.0")
+
+        cleaned_empty = clean_launch_env(
+            {
+                "PATH": "/usr/bin",
+                "LD_PRELOAD": "/usr/lib/libgtk4-layer-shell.so.0",
+                "PEE_LS_PRELOADED": "1",
+            }
+        )
+        self.assertNotIn("LD_PRELOAD", cleaned_empty)
+
+        # 2. Desktop Exec parsing preserves quoted paths with spaces & cleans Flatpak @@u %U @@ markers
+        self.assertEqual(
+            clean_desktop_exec('"/opt/My App/discord" --flag="a b" %U'),
+            "'/opt/My App/discord' '--flag=a b'",
+        )
+        self.assertEqual(
+            clean_desktop_exec("/usr/bin/flatpak run --command=discord com.discordapp.Discord @@u %U @@"),
+            "/usr/bin/flatpak run --command=discord com.discordapp.Discord",
+        )
+
+        # 3. cpupower helper syntax & apply script clock-limit unlock
+        helper_path = REPO_ROOT / "system" / "pee-cpupower-helper"
+        self.assertTrue(helper_path.is_file())
+        res = subprocess.run(["bash", "-n", str(helper_path)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        helper_txt = helper_path.read_text(encoding="utf-8")
+        self.assertIn("cpupower frequency-set -g", helper_txt)
+        self.assertIn("ignore_ppc", helper_txt)
+        self.assertIn("cpuinfo_max_freq", helper_txt)
+
+        s = get_default_settings()
+        perf_script = build_apply_script(s)
+        self.assertIn("pee-cpupower-helper", perf_script)
+        self.assertIn("ignore_ppc=1", perf_script)
+        self.assertIn("cpupower.service", perf_script)
+
+        # 4. Compact Waybar + Propo font + Matugen specificity + Smaller Launcher + 5 positions + Smart Gaps
+        self.assertEqual(s["waybar"]["height"], 28)
+        self.assertEqual(s["launcher"]["width"], 520)
+        self.assertEqual(s["launcher"]["height"], 380)
+        self.assertEqual(s["launcher"]["position"], "center")
+        self.assertEqual(
+            [p[0] for p in LAUNCHER_POSITIONS],
+            ["center", "top-center", "bottom-center", "left-center", "right-center"],
+        )
+
+        matugen_wb = (REPO_ROOT / "config" / "matugen" / "templates" / "waybar.css").read_text(encoding="utf-8")
+        self.assertIn("window#waybar #workspaces button.active", matugen_wb)
+        self.assertNotIn(":root {", matugen_wb)
+
+        wr = (REPO_ROOT / "config" / "hypr" / "lua" / "windowrules.lua").read_text(encoding="utf-8")
+        self.assertNotIn("suppress-maximize-events", wr)
+
+        orig = (gen.HYPR_CONF_D, gen.WAYBAR_DIR)
+        try:
+            gen.HYPR_CONF_D = self.tmp_path / "hypr" / "lua"
+            gen.WAYBAR_DIR = self.tmp_path / "waybar"
+            look_txt = gen.generate_hypr_look(s).read_text(encoding="utf-8")
+            self.assertIn('workspace = "w[tv1]s[false]", gaps_out = 0, gaps_in = 0', look_txt)
+            self.assertIn('workspace = "f[1]s[false]", gaps_out = 0, gaps_in = 0', look_txt)
+            self.assertIn("border_size = 0", look_txt)
+            self.assertIn("rounding = 0", look_txt)
+            kb_txt = gen.generate_hypr_keybinds(s).read_text(encoding="utf-8")
+            self.assertIn('hl.bind("SUPER + M", hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })', kb_txt)
+
+            _wb_cfg, wb_css = gen.generate_waybar(s)
+            css_txt = wb_css.read_text(encoding="utf-8")
+            self.assertIn("JetBrainsMono Nerd Font Propo", css_txt)
+            self.assertIn(".modules-left", css_txt)
+        finally:
+            gen.HYPR_CONF_D, gen.WAYBAR_DIR = orig
 
     def test_liquid_greeter_ipc_and_fast_installer(self) -> None:
         import socket as _sock

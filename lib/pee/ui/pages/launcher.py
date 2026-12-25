@@ -13,6 +13,9 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # type: ignore
 
 
+from ...settings import LAUNCHER_POSITIONS
+
+
 def build_launcher_page(
     settings: dict[str, Any],
     mark_dirty: Callable[[], None],
@@ -87,24 +90,40 @@ def build_launcher_page(
     hist_group.add(clear_row)
     page.add(hist_group)
 
-    size_group = Adw.PreferencesGroup(title="Launcher Window Size")
-    w_adj = Gtk.Adjustment(value=int(ln.get("width", 640)), lower=420, upper=1100, step_increment=20)
-    w_row = Adw.SpinRow(title="Width (px)", adjustment=w_adj)
+    size_group = Adw.PreferencesGroup(title="Launcher Position & Window Size")
+
+    pos_ids = [p[0] for p in LAUNCHER_POSITIONS]
+    pos_labels = [p[1] for p in LAUNCHER_POSITIONS]
+    pos_row = Adw.ComboRow(
+        title="Screen Position",
+        subtitle="Anchor the launcher in the center or along any edge",
+        model=Gtk.StringList.new(pos_labels),
+    )
+    cur_pos = str(ln.get("position", "center"))
+    pos_row.set_selected(pos_ids.index(cur_pos) if cur_pos in pos_ids else 0)
+    pos_row.connect(
+        "notify::selected",
+        lambda r, *_: (ln.__setitem__("position", pos_ids[r.get_selected()]), mark_dirty()),
+    )
+    size_group.add(pos_row)
+
+    w_adj = Gtk.Adjustment(value=int(ln.get("width", 520)), lower=380, upper=960, step_increment=20)
+    w_row = Adw.SpinRow(title="Width (px)", subtitle="Compact default: 520 px", adjustment=w_adj)
     w_row.connect("notify::value", lambda r, *_: (ln.__setitem__("width", int(r.get_value())), mark_dirty()))
     size_group.add(w_row)
 
-    h_adj = Gtk.Adjustment(value=int(ln.get("height", 480)), lower=320, upper=840, step_increment=20)
-    h_row = Adw.SpinRow(title="Height (px)", adjustment=h_adj)
+    h_adj = Gtk.Adjustment(value=int(ln.get("height", 380)), lower=280, upper=760, step_increment=20)
+    h_row = Adw.SpinRow(title="Height (px)", subtitle="Compact default: 380 px", adjustment=h_adj)
     h_row.connect("notify::value", lambda r, *_: (ln.__setitem__("height", int(r.get_value())), mark_dirty()))
     size_group.add(h_row)
 
-    ln_alpha_row = Adw.ActionRow(title="Launcher Background Opacity", subtitle="Adjust launcher glass transparency")
-    ln_alpha_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.45, 1.0, 0.05)
-    ln_alpha_scale.set_size_request(180, -1)
+    ln_alpha_row = Adw.ActionRow(title="Launcher Background Opacity", subtitle="Adjust launcher obsidian transparency")
+    ln_alpha_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.55, 1.0, 0.05)
+    ln_alpha_scale.set_size_request(150, -1)
     ln_alpha_scale.set_digits(2)
     ln_alpha_scale.set_draw_value(True)
     ln_alpha_scale.set_valign(Gtk.Align.CENTER)
-    ln_alpha_scale.set_value(float(ln.get("transparency", 0.90)))
+    ln_alpha_scale.set_value(float(ln.get("transparency", 0.92)))
     ln_alpha_scale.connect("value-changed", lambda s: (ln.__setitem__("transparency", round(s.get_value(), 2)), mark_dirty()))
     ln_alpha_row.add_suffix(ln_alpha_scale)
     size_group.add(ln_alpha_row)

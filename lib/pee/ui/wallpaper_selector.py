@@ -567,12 +567,14 @@ def launch_wallpaper_selector() -> int:
                     caption_lbl.set_label(f"{item.title}  •  {kind_str}  ({idx + 1}/{total})")
 
             def apply_item(item: WallpaperItem) -> None:
+                from .layer_shell import spawn_detached
+
                 if self.apply_target == "lockscreen":
-                    subprocess.Popen(["pee-wallpaper-daemon", "set-lockscreen", item.preview or item.source])
+                    spawn_detached(["pee-wallpaper-daemon", "set-lockscreen", item.preview or item.source])
                 elif self.apply_target == "greeter":
-                    subprocess.Popen(["pee-wallpaper-daemon", "set-greeter", item.preview or item.source])
+                    spawn_detached(["pee-wallpaper-daemon", "set-greeter", item.preview or item.source])
                 else:
-                    subprocess.Popen(
+                    spawn_detached(
                         [
                             "pee-wallpaper-daemon",
                             "set",

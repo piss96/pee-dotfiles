@@ -204,8 +204,8 @@ def build_waybar_page(
     # Transparency slider row
     alpha_row = Adw.ActionRow(title="Background Opacity / Transparency", subtitle="Lower = more transparent")
     alpha_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.25, 1.0, 0.05)
-    alpha_scale.set_size_request(180, -1)
-    alpha_scale.set_value(float(wb.get("transparency", 0.85)))
+    alpha_scale.set_size_request(150, -1)
+    alpha_scale.set_value(float(wb.get("transparency", 0.62)))
     alpha_scale.set_draw_value(True)
     alpha_scale.set_valign(Gtk.Align.CENTER)
 
@@ -217,6 +217,22 @@ def build_waybar_page(
     alpha_scale.connect("value-changed", on_alpha_change)
     alpha_row.add_suffix(alpha_scale)
     style_group.add(alpha_row)
+
+    # Compact Bar Height / Thickness (px)
+    h_adj = Gtk.Adjustment(value=int(wb.get("height", 28)), lower=24, upper=44, step_increment=1)
+    h_row = Adw.SpinRow(
+        title="Bar Height (px)",
+        subtitle="Slim default is 28 px (30 px when Weather is stacked above Time)",
+        adjustment=h_adj,
+    )
+
+    def on_h_change(r: Adw.SpinRow, _p: Any) -> None:
+        wb["height"] = int(r.get_value())
+        mark_dirty()
+        refresh_preview()
+
+    h_row.connect("notify::value", on_h_change)
+    style_group.add(h_row)
 
     # Max workspaces (default 8, lowerable down to 1 or up to 10 — synced with Hyprland Super+1..N)
     ws_adj = Gtk.Adjustment(value=int(wb.get("max_workspaces", 8)), lower=1, upper=10, step_increment=1)
@@ -260,7 +276,9 @@ def build_waybar_page(
 
     unused_flow = Gtk.FlowBox()
     unused_flow.set_selection_mode(Gtk.SelectionMode.NONE)
-    unused_flow.set_max_children_per_line(4)
+    unused_flow.set_max_children_per_line(3)
+    unused_flow.set_column_spacing(6)
+    unused_flow.set_row_spacing(6)
     unused_flow.add_css_class("dnd-box")
     unused_frame.append(unused_flow)
 
@@ -292,12 +310,27 @@ def build_waybar_page(
         dt.connect("drop", on_drop)
         widget.add_controller(dt)
 
+    short_labels: dict[str, str] = {
+        "hyprland/workspaces": "Workspaces",
+        "clock": "Clock",
+        "tray": "Tray",
+        "custom/keyboard": "Keyboard",
+        "network": "Wi-Fi",
+        "battery": "Battery",
+        "custom/notification": "Alerts",
+        "custom/cava": "Cava",
+        "custom/nightlight": "Blue Light",
+        "power-profiles-daemon": "Power",
+    }
+
     def make_chip(mod_id: str, current_zone: str) -> Gtk.Widget:
         meta = WAYBAR_MODULE_CATALOG.get(mod_id, {"label": mod_id, "icon": "•"})
-        chip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        chip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         chip.add_css_class("dnd-chip")
+        chip.set_tooltip_text(meta["label"])
 
-        lbl = Gtk.Label(label=f"{meta['icon']}  {meta['label']}", xalign=0)
+        display_name = short_labels.get(mod_id, meta["label"]) if current_zone != "unused" else meta["label"]
+        lbl = Gtk.Label(label=f"{meta['icon']} {display_name}", xalign=0)
         lbl.set_hexpand(True)
         lbl.set_ellipsize(3)
         chip.append(lbl)
@@ -305,11 +338,15 @@ def build_waybar_page(
         if current_zone != "unused":
             rm_btn = Gtk.Button(icon_name="window-close-symbolic", tooltip_text="Move to Unused Modules")
             rm_btn.add_css_class("flat")
+            rm_btn.add_css_class("dnd-chip-btn")
+            rm_btn.set_valign(Gtk.Align.CENTER)
             rm_btn.connect("clicked", lambda *_: move_module(mod_id, "unused"))
             chip.append(rm_btn)
         else:
             add_btn = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Add to Waybar")
             add_btn.add_css_class("flat")
+            add_btn.add_css_class("dnd-chip-btn")
+            add_btn.set_valign(Gtk.Align.CENTER)
             add_btn.connect("clicked", lambda *_: move_module(mod_id, "modules_right"))
             chip.append(add_btn)
 

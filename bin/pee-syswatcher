@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
+from pee.perf_manager import set_power_profile
 from pee.settings import load_settings
 from pee.sound import play_event
 from pee.sysinfo import get_battery_info
@@ -30,8 +31,7 @@ def _notify(title: str, body: str, urgency: str = "normal") -> None:
 
 
 def _set_power_profile(profile: str) -> None:
-    if shutil.which("powerprofilesctl"):
-        subprocess.run(["powerprofilesctl", "set", profile], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    set_power_profile(profile)
 
 
 def main() -> int:

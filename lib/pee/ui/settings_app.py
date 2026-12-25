@@ -29,43 +29,49 @@ from .pages.windows_apps import build_windows_apps_page
 from .theme import apply_css
 
 
-SIDEBAR_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
+SIDEBAR_GROUPS: list[tuple[str, str, list[tuple[str, str, str, str]]]] = [
     (
-        "PERSONAL",
+        "General",
+        "emblem-system-symbolic",
         [
-            ("home", "Home", "user-home-symbolic"),
-            ("wallpaper", "Wallpaper", "preferences-desktop-wallpaper-symbolic"),
-            ("screen", "Screen", "video-display-symbolic"),
+            ("home", "Home", "user-home-symbolic", "profile avatar fastfetch weather timezone language keyboard telex power accent matugen blur opacity smart gaps keybinds"),
+            ("wallpaper", "Wallpapers", "preferences-desktop-wallpaper-symbolic", "wallpaper engine steam gif picture lockscreen hyprlock greeter pause fullscreen whitelist"),
+            ("screen", "Display & Capture", "video-display-symbolic", "monitor resolution refresh scale rotation vrr nightlight blue light hyprsunset record screenshot"),
         ],
     ),
     (
-        "WORKSPACE",
+        "Workspace",
+        "view-grid-symbolic",
         [
-            ("dock", "Dock", "view-grid-symbolic"),
-            ("waybar", "Waybar", "view-continuous-symbolic"),
-            ("tray", "System Tray", "preferences-desktop-apps-symbolic"),
-            ("launcher", "Launcher", "system-search-symbolic"),
+            ("waybar", "Bar", "view-continuous-symbolic", "waybar height position float fill autohide transparency workspaces modules weather clock cpu ram gpu cava"),
+            ("dock", "Dock", "view-app-grid-symbolic", "dock floating autohide pinned apps animations"),
+            ("launcher", "Launcher", "system-search-symbolic", "launcher position center top bottom left right width height clipboard history apps"),
+            ("tray", "System Tray", "preferences-desktop-apps-symbolic", "tray icons network bluetooth fcitx udiskie"),
         ],
     ),
     (
-        "EXPERIENCE",
+        "Experience",
+        "audio-volume-high-symbolic",
         [
-            ("notifications", "Notifications", "preferences-system-notifications-symbolic"),
-            ("sounds", "Sound Effects", "audio-volume-high-symbolic"),
+            ("notifications", "Notifications", "preferences-system-notifications-symbolic", "swaync popup position dnd sleep mode alerts github updates"),
+            ("sounds", "Sound Effects", "audio-volume-high-symbolic", "sound audio pipewire volume startup shutter error"),
         ],
     ),
     (
-        "APPS & SYSTEM",
+        "System",
+        "speedometer-symbolic",
         [
-            ("windows_apps", "Windows Apps (.exe)", "application-x-executable-symbolic"),
-            ("software", "Software", "system-software-install-symbolic"),
-            ("performance", "Performance", "speedometer-symbolic"),
-            ("about", "About", "help-about-symbolic"),
+            ("windows_apps", "Windows Apps (.exe)", "application-x-executable-symbolic", "wine umu proton exe office word excel powerpoint dxvk gamemode"),
+            ("software", "Software", "system-software-install-symbolic", "packages yay aur flatpak install remove search"),
+            ("performance", "Performance", "speedometer-symbolic", "cpupower governor clock limit ignore_ppc zram sysctl earlyoom ananicy sched_ext cachyos"),
+            ("about", "About", "help-about-symbolic", "specs cpu gpu memory storage battery doctor backup rollback credits"),
         ],
     ),
 ]
 
-SIDEBAR_SECTIONS: list[tuple[str, str, str]] = [item for _grp, items in SIDEBAR_GROUPS for item in items]
+SIDEBAR_SECTIONS: list[tuple[str, str, str]] = [
+    (sec_id, label, icon) for _grp, _gico, items in SIDEBAR_GROUPS for sec_id, label, icon, _kw in items
+]
 
 
 class PeeSettingsApp(Adw.Application):
@@ -83,26 +89,12 @@ class PeeSettingsApp(Adw.Application):
 
         win = Adw.ApplicationWindow(application=self, title="pee-dotfiles Settings")
         win.add_css_class("pee-app-window")
-        win.set_default_size(1120, 740)
+        win.set_default_size(1100, 720)
         accent = str(self.settings.get("home", {}).get("accent_color", "#89b4fa"))
         apply_css(win.get_display(), accent)
 
         def preview_accent(hex_val: str) -> None:
             apply_css(win.get_display(), hex_val)
-
-        key_ctrl = Gtk.EventControllerKey()
-
-        def on_key(_c: Any, keyval: int, _kc: int, state: Gdk.ModifierType) -> bool:
-            if (state & Gdk.ModifierType.CONTROL_MASK) and keyval in (Gdk.KEY_s, Gdk.KEY_S):
-                do_apply()
-                return True
-            if (state & Gdk.ModifierType.CONTROL_MASK) and keyval in (Gdk.KEY_q, Gdk.KEY_Q):
-                win.close()
-                return True
-            return False
-
-        key_ctrl.connect("key-pressed", on_key)
-        win.add_controller(key_ctrl)
 
         toast_overlay = Adw.ToastOverlay()
 
@@ -138,61 +130,174 @@ class PeeSettingsApp(Adw.Application):
         apply_btn.connect("clicked", lambda *_: do_apply())
 
         split = Adw.NavigationSplitView()
-        split.set_min_sidebar_width(236)
-        split.set_max_sidebar_width(272)
+        split.set_min_sidebar_width(224)
+        split.set_max_sidebar_width(256)
 
-        # ── Grouped Liquid Glass Sidebar ──────────────────────────────────────
+        # ── Serpantinum-Inspired Matte Obsidian Sidebar ───────────────────────
         sidebar_toolbar = Adw.ToolbarView()
+        sidebar_toolbar.add_css_class("pee-sidebar-pane")
+
         sidebar_hdr = Adw.HeaderBar()
         sidebar_hdr.set_show_end_title_buttons(False)
+        sidebar_hdr.set_show_start_title_buttons(False)
 
-        brand_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        brand_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
         brand_box.set_valign(Gtk.Align.CENTER)
-        brand_lbl = Gtk.Label(label="pee-dotfiles")
+        brand_box.set_margin_start(6)
+        brand_lbl = Gtk.Label(label="Settings", xalign=0)
         brand_lbl.add_css_class("title-4")
         ver_pill = Gtk.Label(label=f"v{__version__}")
         ver_pill.add_css_class("pee-brand-pill")
         brand_box.append(brand_lbl)
         brand_box.append(ver_pill)
-        sidebar_hdr.set_title_widget(brand_box)
+        sidebar_hdr.pack_start(brand_box)
+
+        search_toggle = Gtk.ToggleButton(icon_name="system-search-symbolic", tooltip_text="Filter settings (Ctrl+F)")
+        search_toggle.add_css_class("pee-sidebar-search-btn")
+        search_toggle.set_valign(Gtk.Align.CENTER)
+        sidebar_hdr.pack_end(search_toggle)
         sidebar_toolbar.add_top_bar(sidebar_hdr)
+
+        sidebar_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
+        search_revealer = Gtk.Revealer()
+        search_revealer.set_transition_duration(150)
+        search_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        search_entry = Gtk.SearchEntry(placeholder_text="Search settings...")
+        search_entry.add_css_class("pee-sidebar-search")
+        search_revealer.set_child(search_entry)
+        search_revealer.set_reveal_child(False)
+        sidebar_body.append(search_revealer)
 
         sidebar_list = Gtk.ListBox()
         sidebar_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         sidebar_list.add_css_class("navigation-sidebar")
 
         row_map: dict[str, Gtk.ListBoxRow] = {}
-        for grp_name, items in SIDEBAR_GROUPS:
-            hdr_row = Gtk.ListBoxRow()
-            hdr_row.set_selectable(False)
-            hdr_row.set_activatable(False)
-            hdr_row.add_css_class("pee-sidebar-header")
-            hdr_lbl = Gtk.Label(label=grp_name, xalign=0)
-            hdr_lbl.set_margin_start(8)
-            hdr_row.set_child(hdr_lbl)
-            sidebar_list.append(hdr_row)
+        group_state: list[dict[str, Any]] = []
 
-            for sec_id, label, icon_name in items:
+        for grp_idx, (grp_name, grp_icon, items) in enumerate(SIDEBAR_GROUPS):
+            if grp_idx > 0:
+                sep_row = Gtk.ListBoxRow()
+                sep_row.set_selectable(False)
+                sep_row.set_activatable(False)
+                sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+                sep.add_css_class("pee-sidebar-sep")
+                sep_row.set_child(sep)
+                sidebar_list.append(sep_row)
+            else:
+                sep_row = None
+
+            cat_row = Gtk.ListBoxRow()
+            cat_row.set_selectable(False)
+            cat_row.set_activatable(False)
+            cat_row.add_css_class("pee-sidebar-cat")
+
+            cat_btn = Gtk.Button()
+            cat_btn.add_css_class("pee-sidebar-cat-btn")
+            cat_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            g_ico = Gtk.Image.new_from_icon_name(grp_icon)
+            g_ico.set_pixel_size(14)
+            g_lbl = Gtk.Label(label=grp_name, xalign=0)
+            g_lbl.set_hexpand(True)
+            chev = Gtk.Image.new_from_icon_name("pan-down-symbolic")
+            chev.set_pixel_size(13)
+            cat_box.append(g_ico)
+            cat_box.append(g_lbl)
+            cat_box.append(chev)
+            cat_btn.set_child(cat_box)
+            cat_row.set_child(cat_btn)
+            sidebar_list.append(cat_row)
+
+            child_rows: list[tuple[Gtk.ListBoxRow, str]] = []
+            for sec_id, label, icon_name, keywords in items:
                 row = Gtk.ListBoxRow()
                 row._section_id = sec_id  # type: ignore[attr-defined]
-                box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
-                box.set_margin_top(7)
-                box.set_margin_bottom(7)
-                box.set_margin_start(10)
-                box.set_margin_end(10)
+                box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                box.set_margin_top(6)
+                box.set_margin_bottom(6)
+                box.set_margin_start(16)
+                box.set_margin_end(8)
                 ico = Gtk.Image.new_from_icon_name(icon_name)
-                ico.set_pixel_size(17)
+                ico.set_pixel_size(15)
                 box.append(ico)
                 lbl = Gtk.Label(label=label, xalign=0)
                 lbl.set_hexpand(True)
+                lbl.set_ellipsize(3)
                 box.append(lbl)
                 row.set_child(box)
                 sidebar_list.append(row)
                 row_map[sec_id] = row
+                child_rows.append((row, f"{label} {keywords}".lower()))
+
+            ginfo: dict[str, Any] = {
+                "expanded": True,
+                "sep_row": sep_row,
+                "cat_row": cat_row,
+                "chev": chev,
+                "children": child_rows,
+            }
+            group_state.append(ginfo)
+
+            def on_toggle_cat(_b: Gtk.Button, st: dict[str, Any] = ginfo) -> None:
+                st["expanded"] = not st["expanded"]
+                st["chev"].set_from_icon_name("pan-down-symbolic" if st["expanded"] else "pan-end-symbolic")
+                apply_sidebar_filter()
+
+            cat_btn.connect("clicked", on_toggle_cat)
+
+        def apply_sidebar_filter() -> None:
+            q = search_entry.get_text().strip().lower()
+            for g in group_state:
+                any_vis = False
+                for row, hay in g["children"]:
+                    vis = (q in hay) if q else bool(g["expanded"])
+                    row.set_visible(vis)
+                    if vis:
+                        any_vis = True
+                show_hdr = True if not q else any_vis
+                g["cat_row"].set_visible(show_hdr)
+                if g["sep_row"] is not None:
+                    g["sep_row"].set_visible(show_hdr)
+
+        def on_search_toggled(tb: Gtk.ToggleButton) -> None:
+            active = tb.get_active()
+            search_revealer.set_reveal_child(active)
+            if active:
+                search_entry.grab_focus()
+            else:
+                search_entry.set_text("")
+                apply_sidebar_filter()
+
+        search_toggle.connect("toggled", on_search_toggled)
+        search_entry.connect("search-changed", lambda *_: apply_sidebar_filter())
+
+        key_ctrl = Gtk.EventControllerKey()
+
+        def on_key(_c: Any, keyval: int, _kc: int, state: Gdk.ModifierType) -> bool:
+            if (state & Gdk.ModifierType.CONTROL_MASK) and keyval in (Gdk.KEY_s, Gdk.KEY_S):
+                do_apply()
+                return True
+            if (state & Gdk.ModifierType.CONTROL_MASK) and keyval in (Gdk.KEY_f, Gdk.KEY_F):
+                search_toggle.set_active(True)
+                search_entry.grab_focus()
+                return True
+            if keyval == Gdk.KEY_Escape and search_toggle.get_active():
+                search_toggle.set_active(False)
+                return True
+            if (state & Gdk.ModifierType.CONTROL_MASK) and keyval in (Gdk.KEY_q, Gdk.KEY_Q):
+                win.close()
+                return True
+            return False
+
+        key_ctrl.connect("key-pressed", on_key)
+        win.add_controller(key_ctrl)
 
         sidebar_scroll = Gtk.ScrolledWindow()
+        sidebar_scroll.set_vexpand(True)
         sidebar_scroll.set_child(sidebar_list)
-        sidebar_toolbar.set_content(sidebar_scroll)
+        sidebar_body.append(sidebar_scroll)
+        sidebar_toolbar.set_content(sidebar_body)
         split.set_sidebar(Adw.NavigationPage(child=sidebar_toolbar, title="Settings"))
 
         # ── Content Stack ─────────────────────────────────────────────────────
@@ -205,11 +310,9 @@ class PeeSettingsApp(Adw.Application):
         content_hdr.pack_end(status_lbl)
         content_toolbar.add_top_bar(content_hdr)
 
-        # Crossfade with a gentle slide gives page switches a modern feel and
-        # keeps navigation context while still reading as a single surface
         stack = Gtk.Stack()
-        stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
-        stack.set_transition_duration(220)
+        stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        stack.set_transition_duration(170)
 
         builders = {
             "home": lambda: build_home_page(self.settings, mark_dirty, notify_toast, win, on_accent_change=preview_accent),
@@ -238,7 +341,7 @@ class PeeSettingsApp(Adw.Application):
             page_title.set_label(title_lookup.get(sec_id, sec_id.title()))
 
         def on_row_selected(_lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
-            if row is not None:
+            if row is not None and hasattr(row, "_section_id"):
                 show_section(getattr(row, "_section_id", "home"))
 
         sidebar_list.connect("row-selected", on_row_selected)

@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Root helper for pee-dotfiles CPU governor & hardware clock-limit unlock via cpupower.
+# Installed to /usr/local/bin/pee-cpupower-helper (0755 root:root) with strict sudoers whitelist.
+
+set -euo pipefail
+
+ACTION="${1:-status}"
+
+write_sys() {
+    local path="$1"
+    local val="$2"
+    if [ -w "$path" ]; then
+        printf '%s\n' "$val" > "$path" 2>/dev/null || true
+    fi
+}
+
+update_cpupower_defaults() {
+    local gov="$1"
+    local epb="$2"
+    mkdir -p /etc/default
+    cat > /etc/default/cpupower <<EOF
+# Managed by pee-dotfiles (pee-cpupower-helper)
+governor='${gov}'
+perf_bias=${epb}
+EOF
+}
+
+unlock_freq_limits() {
+    # Bypass ACPI BIOS _PPC frequency caps (common on Dell & laptop firmware)
+    write_sys /sys/module/processor/parameters/ignore_ppc 1
+
+    # Ensure Intel/AMD turbo boost and full performance ceiling are enabled
+    write_sys /sys/devices/system/cpu/intel_pstate/no_turbo 0
+    write_sys /sys/devices/system/cpu/intel_pstate/max_perf_pct 100
+    write_sys /sys/devices/system/cpu/cpufreq/boost 1
+
+    local pol max_khz
+    for pol in /sys/devices/system/cpu/cpufreq/policy*; do
+        [ -d "$pol" ] || continue
+        if [ -r "$pol/cpuinfo_max_freq" ]; then
+            max_khz="$(cat "$pol/cpuinfo_max_freq" 2>/dev/null || true)"
+            if [[ "$max_khz" =~ ^[0-9]+$ ]] && [ "$max_khz" -gt 0 ]; then
+                write_sys "$pol/scaling_max_freq" "$max_khz"
+            fi
+        fi
+    done
+
+    if command -v cpupower >/dev/null 2>&1 && [ -r /sys/devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq ]; then
+        max_khz="$(cat /sys/devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq 2>/dev/null || true)"
+        if [[ "$max_khz" =~ ^[0-9]+$ ]] && [ "$max_khz" -gt 0 ]; then
+            cpupower frequency-set -u "${max_khz}kHz" >/dev/null 2>&1 || true
+        fi
+    fi
+}
+
+set_governor_all() {
+    local gov="$1"
+    if command -v cpupower >/dev/null 2>&1; then
+        cpupower frequency-set -g "$gov" >/dev/null 2>&1 || true
+    fi
+    local pol
+    for pol in /sys/devices/system/cpu/cpufreq/policy*; do
+        [ -d "$pol" ] || continue
+        write_sys "$pol/scaling_governor" "$gov"
+    done
+}
+
+set_epp_all() {
+    local pref="$1"
+    local fallback="${2:-default}"
+    local pol avail
+    for pol in /sys/devices/system/cpu/cpufreq/policy*; do
+        [ -f "$pol/energy_performance_preference" ] || continue
+        avail="$(cat "$pol/energy_performance_available_preferences" 2>/dev/null || true)"
+        if grep -qw "$pref" <<< "$avail"; then
+            write_sys "$pol/energy_performance_preference" "$pref"
+        elif grep -qw "$fallback" <<< "$avail"; then
+            write_sys "$pol/energy_performance_preference" "$fallback"
+        fi
+    done
+}
+
+pick_balanced_governor() {
+    local avail=""
+    if [ -r /sys/devices/system/cpu/cpufreq/policy0/scaling_available_governors ]; then
+        avail="$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_available_governors 2>/dev/null || true)"
+    fi
+    local cand
+    for cand in schedutil ondemand conservative powersave; do
+        if grep -qw "$cand" <<< "$avail"; then
+            echo "$cand"
+            return 0
+        fi
+    done
+    echo "powersave"
+}
+
+case "$ACTION" in
+    performance)
+        unlock_freq_limits
+        set_governor_all performance
+        set_epp_all performance default
+        if command -v cpupower >/dev/null 2>&1; then
+            cpupower set -b 0 >/dev/null 2>&1 || true
+        fi
+        update_cpupower_defaults performance 0
+        ;;
+    balanced)
+        unlock_freq_limits
+        BAL_GOV="$(pick_balanced_governor)"
+        set_governor_all "$BAL_GOV"
+        set_epp_all balance_performance default
+        if command -v cpupower >/dev/null 2>&1; then
+            cpupower set -b 6 >/dev/null 2>&1 || true
+        fi
+        update_cpupower_defaults "$BAL_GOV" 6
+        ;;
+    power-saver)
+        set_governor_all powersave
+        set_epp_all power balance_power
+        if command -v cpupower >/dev/null 2>&1; then
+            cpupower set -b 15 >/dev/null 2>&1 || true
+        fi
+        update_cpupower_defaults powersave 15
+        ;;
+    status)
+        gov="$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor 2>/dev/null || echo unknown)"
+        epp="$(cat /sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference 2>/dev/null || echo none)"
+        drv="$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver 2>/dev/null || echo unknown)"
+        cur_khz="$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq 2>/dev/null || echo 0)"
+        max_khz="$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 2>/dev/null || echo 0)"
+        hw_khz="$(cat /sys/devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq 2>/dev/null || echo 0)"
+        ppc="$(cat /sys/module/processor/parameters/ignore_ppc 2>/dev/null || echo 0)"
+        printf '{"governor":"%s","epp":"%s","driver":"%s","cur_mhz":%d,"max_mhz":%d,"hw_max_mhz":%d,"ignore_ppc":%s}\n' \
+            "$gov" "$epp" "$drv" "$((cur_khz / 1000))" "$((max_khz / 1000))" "$((hw_khz / 1000))" \
+            "$([ "$ppc" = "1" ] || [ "$ppc" = "Y" ] && echo true || echo false)"
+        ;;
+    *)
+        echo "Usage: pee-cpupower-helper {performance|balanced|power-saver|status}" >&2
+        exit 2
+        ;;
+esac

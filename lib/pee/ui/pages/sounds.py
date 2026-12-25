@@ -43,7 +43,7 @@ def build_sounds_page(
 
     vol_row = Adw.ActionRow(title="Master Effect Volume")
     vol_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
-    vol_scale.set_size_request(180, -1)
+    vol_scale.set_size_request(145, -1)
     vol_scale.set_value(int(sounds.get("volume", 80)))
     vol_scale.set_draw_value(True)
     vol_scale.set_valign(Gtk.Align.CENTER)

@@ -32,9 +32,18 @@ def _parse_dropped_uri(uri_or_text: str) -> dict[str, Any] | None:
                 sec = cp["Desktop Entry"]
                 name = sec.get("Name", fpath.stem)
                 icon = sec.get("Icon", "application-x-executable")
-                exec_cmd = " ".join(t for t in shlex.split(sec.get("Exec", "")) if not t.startswith("%"))
+                exec_tokens = [t for t in shlex.split(sec.get("Exec", "")) if not (t.startswith("%") and len(t) == 2)]
+                exec_cmd = shlex.join(t.replace("%%", "%") for t in exec_tokens)
                 if exec_cmd:
-                    return {"id": str(uuid.uuid4())[:8], "type": "app", "name": name, "icon": icon, "exec": exec_cmd}
+                    return {
+                        "id": str(uuid.uuid4())[:8],
+                        "type": "app",
+                        "name": name,
+                        "icon": icon,
+                        "exec": exec_cmd,
+                        "terminal": sec.get("Terminal", "false").lower() == "true",
+                        "workdir": sec.get("Path", "").strip(),
+                    }
             except Exception:
                 pass
         return {
@@ -291,12 +300,13 @@ def launch_dock(only_if_enabled: bool = False) -> int:
             cmd = str(item.get("exec", "")).strip()
             if not cmd:
                 return
-            # Spawn directly — `hyprctl dispatch` evaluates args as Lua on 0.57,
-            # so routing raw commands through it silently fails (apps never open).
-            try:
-                subprocess.Popen(shlex.split(cmd), start_new_session=True)
-            except (OSError, ValueError):
-                subprocess.Popen(["sh", "-c", cmd], start_new_session=True)
+            from .layer_shell import spawn_detached
+
+            spawn_detached(
+                cmd,
+                cwd=str(item.get("workdir", "")).strip() or None,
+                terminal=bool(item.get("terminal", False)),
+            )
 
         def _show_context_menu(self, anchor: Gtk.Widget, item: dict[str, Any], vertical: bool) -> None:
             item_id = str(item.get("id", ""))

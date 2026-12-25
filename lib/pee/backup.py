@@ -173,6 +173,7 @@ def run_doctor() -> list[dict[str, Any]]:
     check_bin("matugen", "Matugen Auto-Theming", False, "Install `matugen`")
     check_bin("fastfetch", "Fastfetch", False, "Install `fastfetch`")
     check_bin("pw-play", "PipeWire Sound Player", False, "Install `pipewire`")
+    check_bin("cpupower", "cpupower (CPU Governor & Clock Unlock)", False, "Install `cpupower` and run `pee-perf apply`")
     check_bin("powerprofilesctl", "Power Profiles Daemon", False, "Install `power-profiles-daemon`")
 
     # Windows .exe support

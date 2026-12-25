@@ -78,6 +78,49 @@ class LauncherEntry:
     icon: str
     payload: str  # exec cmd | file path | cliphist raw line | result
     tag: str = ""  # Opened | Modified | New | App | Windows | Text | Image | Calc | Run
+    terminal: bool = False
+    workdir: str = ""
+    desktop_id: str = ""
+
+
+_DESKTOP_FIELD_CODES = frozenset({"%f", "%F", "%u", "%U", "%d", "%D", "%n", "%N", "%i", "%c", "%k", "%v", "%m"})
+
+
+def clean_desktop_exec(exec_cmd: str) -> str:
+    """Strip XDG Desktop Entry % field codes while preserving quotes around paths/args."""
+    raw = exec_cmd.strip()
+    if not raw:
+        return ""
+    try:
+        tokens = shlex.split(raw)
+    except ValueError:
+        tokens = raw.split()
+
+    cleaned: list[str] = []
+    for tok in tokens:
+        if tok in _DESKTOP_FIELD_CODES:
+            continue
+        if tok.startswith("%") and len(tok) == 2 and tok != "%%":
+            continue
+        tok = tok.replace("%%", "%")
+        # Strip inline field codes like --uri=%U if empty
+        for code in ("%u", "%U", "%f", "%F"):
+            if tok.endswith(f"={code}"):
+                tok = ""
+                break
+        if tok:
+            cleaned.append(tok)
+
+    # Remove empty Flatpak file-forwarding markers (e.g. `@@u @@` or `@@ @@`) left after stripping %U/%F
+    i = 0
+    final_tokens: list[str] = []
+    while i < len(cleaned):
+        if cleaned[i] in ("@@", "@@u") and i + 1 < len(cleaned) and cleaned[i + 1] == "@@":
+            i += 2
+            continue
+        final_tokens.append(cleaned[i])
+        i += 1
+    return shlex.join(final_tokens)
 
 
 def scan_applications() -> list[LauncherEntry]:
@@ -112,11 +155,15 @@ def scan_applications() -> list[LauncherEntry]:
             exec_cmd = sec.get("Exec", "").strip()
             if not name or not exec_cmd or name.lower() in seen_names:
                 continue
+            cleaned_exec = clean_desktop_exec(exec_cmd)
+            if not cleaned_exec:
+                continue
             seen_names.add(name.lower())
-            cleaned_exec = " ".join(tok for tok in shlex.split(exec_cmd) if not tok.startswith("%"))
             icon = sec.get("Icon", "application-x-executable").strip()
             comment = sec.get("Comment", "").strip() or sec.get("GenericName", "").strip()
             is_win = f.name.startswith("pee-win-")
+            is_term = sec.get("Terminal", "false").lower() == "true"
+            workdir = sec.get("Path", "").strip()
             entries.append(
                 LauncherEntry(
                     kind="app",
@@ -124,7 +171,10 @@ def scan_applications() -> list[LauncherEntry]:
                     subtitle=comment or cleaned_exec,
                     icon=icon,
                     payload=cleaned_exec,
-                    tag="Windows" if is_win else "App",
+                    tag="Windows" if is_win else ("CLI" if is_term else "App"),
+                    terminal=is_term,
+                    workdir=workdir,
+                    desktop_id=f.name,
                 )
             )
     entries.sort(key=lambda e: e.title.lower())
@@ -246,6 +296,8 @@ def scan_clipboard_history(settings: dict[str, Any]) -> list[LauncherEntry]:
 
 def pin_entry_to_dock(entry: LauncherEntry) -> None:
     """Pin an application, file shortcut, or clipboard item directly to the custom Dock."""
+    from .layer_shell import spawn_detached
+
     settings = load_settings()
     dock_items = settings.setdefault("dock", {}).setdefault("items", [])
     if entry.kind == "app":
@@ -256,6 +308,8 @@ def pin_entry_to_dock(entry: LauncherEntry) -> None:
                 "name": entry.title,
                 "icon": entry.icon,
                 "exec": entry.payload,
+                "terminal": entry.terminal,
+                "workdir": entry.workdir,
             }
         )
     elif entry.kind == "history":
@@ -286,7 +340,7 @@ def pin_entry_to_dock(entry: LauncherEntry) -> None:
             except (ValueError, ProcessLookupError, OSError):
                 pass
             DOCK_PID_FILE.unlink(missing_ok=True)
-        subprocess.Popen(["pee-dock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        spawn_detached(["pee-dock"])
 
 
 def launch_launcher(initial_tab: str | None = None) -> int:
@@ -352,9 +406,21 @@ def launch_launcher(initial_tab: str | None = None) -> int:
 
             ln = self.settings.get("launcher", {})
             accent = str(self.settings.get("home", {}).get("accent_color", "#89b4fa"))
-            card_w = max(560, int(ln.get("width", 680)))
-            card_h = max(420, int(ln.get("height", 520)))
+            card_w = max(380, int(ln.get("width", 520)))
+            card_h = max(280, int(ln.get("height", 380)))
+            ln_pos = str(ln.get("position", "center"))
             ln_alpha = max(0.55, min(0.98, float(ln.get("transparency", 0.92))))
+
+            pos_layout: dict[str, tuple[Any, Any, tuple[int, int, int, int], Any]] = {
+                "center": (Gtk.Align.CENTER, Gtk.Align.CENTER, (14, 14, 14, 14), Gtk.RevealerTransitionType.SLIDE_DOWN),
+                "top-center": (Gtk.Align.CENTER, Gtk.Align.START, (42, 14, 14, 14), Gtk.RevealerTransitionType.SLIDE_DOWN),
+                "bottom-center": (Gtk.Align.CENTER, Gtk.Align.END, (14, 24, 14, 14), Gtk.RevealerTransitionType.SLIDE_UP),
+                "left-center": (Gtk.Align.START, Gtk.Align.CENTER, (14, 14, 18, 14), Gtk.RevealerTransitionType.SLIDE_RIGHT),
+                "right-center": (Gtk.Align.END, Gtk.Align.CENTER, (14, 14, 14, 18), Gtk.RevealerTransitionType.SLIDE_LEFT),
+            }
+            card_halign, card_valign, (m_top, m_bot, m_start, m_end), rev_trans = pos_layout.get(
+                ln_pos, pos_layout["center"]
+            )
 
             win = Gtk.ApplicationWindow(application=self, title="pee-launcher")
             use_ls = is_layer_shell_available(Gtk4LayerShell)
@@ -378,30 +444,30 @@ def launch_launcher(initial_tab: str | None = None) -> int:
             win.set_decorated(False)
             apply_css(win.get_display(), accent)
 
-            # Floating frosted glass spotlight card
-            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            # Compact obsidian spotlight card
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             card.add_css_class("launcher-card")
             card.set_size_request(card_w, card_h)
-            card.set_halign(Gtk.Align.CENTER)
-            card.set_valign(Gtk.Align.CENTER)
-            card.set_margin_top(16)
-            card.set_margin_bottom(16)
-            card.set_margin_start(16)
-            card.set_margin_end(16)
+            card.set_halign(card_halign)
+            card.set_valign(card_valign)
+            card.set_margin_top(m_top)
+            card.set_margin_bottom(m_bot)
+            card.set_margin_start(m_start)
+            card.set_margin_end(m_end)
 
             card_css = Gtk.CssProvider()
-            load_css(card_css, f".launcher-card {{ background-color: rgba(16, 18, 26, {ln_alpha:.2f}); }}")
+            load_css(card_css, f".launcher-card {{ background-color: rgba(16, 16, 22, {ln_alpha:.2f}); }}")
             card.get_style_context().add_provider(card_css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
 
-            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-            inner.set_margin_top(16)
-            inner.set_margin_bottom(14)
-            inner.set_margin_start(16)
-            inner.set_margin_end(16)
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            inner.set_margin_top(12)
+            inner.set_margin_bottom(10)
+            inner.set_margin_start(12)
+            inner.set_margin_end(12)
             inner.set_vexpand(True)
 
             # Search bar
-            search = Gtk.SearchEntry(placeholder_text="Search apps, files, clipboard  •  math (24*365)  •  > run command...")
+            search = Gtk.SearchEntry(placeholder_text="Search apps, files, clipboard • math • > run...")
             search.add_css_class("launcher-search")
             inner.append(search)
 
@@ -412,13 +478,13 @@ def launch_launcher(initial_tab: str | None = None) -> int:
 
             enabled_tabs: list[tuple[str, str, str]] = []
             if ln.get("show_applications", True):
-                enabled_tabs.append(("applications", "Applications", "view-grid-symbolic"))
+                enabled_tabs.append(("applications", "Apps", "view-grid-symbolic"))
             if ln.get("show_history", True):
                 enabled_tabs.append(("history", "History", "document-open-recent-symbolic"))
             if ln.get("show_clipboard", True):
                 enabled_tabs.append(("clipboard", "Clipboard", "edit-paste-symbolic"))
             if not enabled_tabs:
-                enabled_tabs = [("applications", "Applications", "view-grid-symbolic")]
+                enabled_tabs = [("applications", "Apps", "view-grid-symbolic")]
             if self.active_tab not in [t[0] for t in enabled_tabs]:
                 self.active_tab = enabled_tabs[0][0]
 
@@ -429,7 +495,7 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                 tb = Gtk.ToggleButton()
                 tb.add_css_class("launcher-tab")
                 tb.set_active(tid == self.active_tab)
-                tb_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                tb_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
                 tb_box.set_halign(Gtk.Align.CENTER)
                 tb_box.append(Gtk.Image.new_from_icon_name(ticon))
                 lbl = Gtk.Label(label=f"{tlabel} ({len(self.data.get(tid, []))})" if tid != "history" else tlabel)
@@ -442,7 +508,7 @@ def launch_launcher(initial_tab: str | None = None) -> int:
             inner.append(tabs_bar)
 
             # History subfilter pills (only meaningful inside the History tab)
-            hist_filter_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            hist_filter_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
             hist_filter_box.set_halign(Gtk.Align.CENTER)
             hist_btns: dict[str, Gtk.ToggleButton] = {}
             for tag in ("All", "Opened", "Modified", "New"):
@@ -465,38 +531,39 @@ def launch_launcher(initial_tab: str | None = None) -> int:
             scroll.set_child(listbox)
             inner.append(scroll)
 
-            # Keycap hint footer
-            footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            footer.set_halign(Gtk.Align.CENTER)
+            # Compact single-row footer with keycap hints & live count
+            footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            footer.set_margin_top(2)
+            hints_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            hints_box.set_hexpand(True)
             for key_txt, desc_txt in (
-                ("↵", "Open / Copy"),
-                ("Tab", "Switch Mode"),
-                ("Ctrl+1-3", "Jump Tab"),
+                ("↵", "Open"),
+                ("Tab", "Mode"),
                 ("Esc", "Close"),
             ):
-                pair = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+                pair = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
                 kbd = Gtk.Label(label=key_txt)
                 kbd.add_css_class("pee-kbd")
                 desc = Gtk.Label(label=desc_txt)
                 desc.add_css_class("dim-label")
                 pair.append(kbd)
                 pair.append(desc)
-                footer.append(pair)
-            inner.append(footer)
+                hints_box.append(pair)
+            footer.append(hints_box)
 
-            # Live result counter (updates with every render)
             count_lbl = Gtk.Label(label="")
             count_lbl.add_css_class("dim-label")
-            count_lbl.set_halign(Gtk.Align.CENTER)
-            inner.append(count_lbl)
+            count_lbl.set_halign(Gtk.Align.END)
+            footer.append(count_lbl)
+            inner.append(footer)
 
             card.append(inner)
 
             card_revealer = Gtk.Revealer()
-            card_revealer.set_transition_duration(190)
-            card_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
-            card_revealer.set_halign(Gtk.Align.CENTER)
-            card_revealer.set_valign(Gtk.Align.CENTER)
+            card_revealer.set_transition_duration(170)
+            card_revealer.set_transition_type(rev_trans)
+            card_revealer.set_halign(card_halign)
+            card_revealer.set_valign(card_valign)
             card_revealer.set_child(card)
             card_revealer.set_reveal_child(False)
 
@@ -505,15 +572,16 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                 backdrop.add_css_class("launcher-backdrop")
                 backdrop.set_hexpand(True)
                 backdrop.set_vexpand(True)
+                card_revealer.set_hexpand(True)
                 card_revealer.set_vexpand(True)
                 backdrop.append(card_revealer)
 
-                # Click outside the card to dismiss cleanly
+                # Click outside the card to dismiss cleanly (works for all 5 positions & HiDPI scales)
                 bg_click = Gtk.GestureClick(button=1)
 
                 def on_bg_click(_g: Any, _n: int, x: float, y: float) -> None:
-                    alloc = card.get_allocation()
-                    if not (alloc.x <= x <= alloc.x + alloc.width and alloc.y <= y <= alloc.y + alloc.height):
+                    picked = backdrop.pick(x, y, Gtk.PickFlags.DEFAULT)
+                    if picked is None or (picked is not card and not picked.is_ancestor(card)):
                         win.close()
 
                 bg_click.connect("pressed", on_bg_click)
@@ -531,29 +599,43 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                     lbl.set_label(f"{tab_titles[tid]} ({len(self.data.get(tid, []))})")
 
             def activate_entry(entry: LauncherEntry) -> None:
+                from .layer_shell import clean_launch_env, spawn_detached
+
                 if not entry.payload:
                     return
                 if entry.kind == "calc":
                     if shutil.which("wl-copy"):
-                        subprocess.run(["wl-copy"], input=entry.payload.encode("utf-8"), check=False)
+                        subprocess.run(
+                            ["wl-copy"],
+                            input=entry.payload.encode("utf-8"),
+                            env=clean_launch_env(),
+                            check=False,
+                        )
                 elif entry.kind == "shell":
-                    subprocess.Popen(["pee-terminal", "-e", "bash", "-lc", f"{entry.payload}; echo; read -n 1 -p 'Press any key...'"])
+                    spawn_detached(
+                        ["pee-terminal", "-e", "bash", "-lc", f"{entry.payload}; echo; read -n 1 -p 'Press any key...'"]
+                    )
                 elif entry.kind == "app":
-                    # Spawn directly as a detached session — do NOT route through
-                    # `hyprctl dispatch hl.dsp.exec_cmd(...)`; Hyprland 0.57 evaluates
-                    # dispatch args as Lua, so raw Python there fails silently and
-                    # apps never open (the reported "apps won't run" bug).
-                    try:
-                        subprocess.Popen(shlex.split(entry.payload), start_new_session=True)
-                    except (OSError, ValueError):
-                        subprocess.Popen(["sh", "-c", entry.payload], start_new_session=True)
+                    # Spawn directly with LD_PRELOAD stripped (libgtk4-layer-shell would crash
+                    # GTK3 / Electron / Chromium apps like Discord, VS Code, Spotify, Flatpaks).
+                    spawn_detached(
+                        entry.payload,
+                        cwd=entry.workdir or None,
+                        terminal=entry.terminal,
+                    )
                 elif entry.kind == "history":
-                    subprocess.Popen(["xdg-open", entry.payload], start_new_session=True)
+                    spawn_detached(["xdg-open", entry.payload])
                 elif entry.kind == "clipboard":
                     if shutil.which("cliphist") and shutil.which("wl-copy"):
-                        dec = subprocess.run(["cliphist", "decode"], input=entry.payload.encode("utf-8"), capture_output=True)
+                        env = clean_launch_env()
+                        dec = subprocess.run(
+                            ["cliphist", "decode"],
+                            input=entry.payload.encode("utf-8"),
+                            capture_output=True,
+                            env=env,
+                        )
                         if dec.returncode == 0:
-                            subprocess.run(["wl-copy"], input=dec.stdout, check=False)
+                            subprocess.run(["wl-copy"], input=dec.stdout, env=env, check=False)
                 win.close()
 
             def delete_clip_entry(entry: LauncherEntry) -> None:
@@ -616,8 +698,8 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                         label="No matching items found" if q else "Nothing here yet",
                         xalign=0.5,
                     )
-                    empty_lbl.set_margin_top(28)
-                    empty_lbl.set_margin_bottom(28)
+                    empty_lbl.set_margin_top(22)
+                    empty_lbl.set_margin_bottom(22)
                     empty_lbl.add_css_class("dim-label")
                     empty_row.set_child(empty_lbl)
                     listbox.append(empty_row)
@@ -628,17 +710,17 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                     row._entry = entry  # type: ignore[attr-defined]
                     if entry.kind == "calc":
                         row.add_css_class("launcher-calc-row")
-                    hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-                    hb.set_margin_top(7)
-                    hb.set_margin_bottom(7)
-                    hb.set_margin_start(10)
-                    hb.set_margin_end(10)
+                    hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                    hb.set_margin_top(5)
+                    hb.set_margin_bottom(5)
+                    hb.set_margin_start(8)
+                    hb.set_margin_end(8)
 
                     if entry.icon and Path(entry.icon).is_file():
                         img = Gtk.Image.new_from_file(entry.icon)
                     else:
                         img = Gtk.Image.new_from_icon_name(resolve_icon_name(win.get_display(), entry.icon or "application-x-executable"))
-                    img.set_pixel_size(26)
+                    img.set_pixel_size(22)
                     icon_chip = Gtk.Box()
                     icon_chip.add_css_class("launcher-row-icon")
                     icon_chip.set_valign(Gtk.Align.CENTER)
@@ -647,7 +729,7 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                         _load_clip_thumbnail_async(entry.payload, img)
                     hb.append(icon_chip)
 
-                    text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                    text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
                     text_col.set_hexpand(True)
                     t_lbl = Gtk.Label(label=entry.title, xalign=0)
                     t_lbl.set_ellipsize(3)

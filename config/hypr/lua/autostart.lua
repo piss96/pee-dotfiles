@@ -32,7 +32,8 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("pee-wallpaper-daemon restore")
     hl.exec_cmd("pee-wallpaper-watcher")
 
-    -- Lightweight battery / charger / auto-power-saver event watcher
+    -- Lightweight battery / charger / auto-power-saver event watcher & cpupower governor sync
+    hl.exec_cmd("pee-perf set-profile")
     hl.exec_cmd("pee-syswatcher")
 
     -- Custom GTK4 layer-shell Dock (honors dock.enabled in settings.json)

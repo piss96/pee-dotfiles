@@ -217,7 +217,7 @@ if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
         gpu-screen-recorder wf-recorder
         pipewire wireplumber pipewire-pulse
         network-manager-applet blueman pavucontrol
-        power-profiles-daemon fastfetch
+        power-profiles-daemon cpupower fastfetch
         # Lightweight low-RAM & responsiveness daemons (<2 MB total!)
         zram-generator earlyoom ananicy-cpp
         # Portals, Keyring & lightweight Nautilus polish (no 250MB sushi/WebKit or Samba bloat!)
@@ -280,13 +280,27 @@ if [ "$INSTALL_PKGS" -eq 1 ] && command -v pacman >/dev/null 2>&1; then
     info "Installing ${#ALL_PACMAN_PKGS[@]} official Arch binary packages in a single parallel pass..."
     pacman_install_safe "${ALL_PACMAN_PKGS[@]}"
 
-    # Apply lightweight CachyOS low-RAM sysctl + ZRAM + earlyoom + ananicy-cpp immediately (<1s)
+    # Apply lightweight CachyOS low-RAM sysctl + ZRAM + earlyoom + ananicy-cpp + cpupower clock-unlock immediately (<1s)
     sudo install -Dm644 "$REPO_DIR/system/99-pee-perf.conf" /etc/sysctl.d/99-pee-perf.conf 2>/dev/null || true
     sudo install -Dm644 "$REPO_DIR/system/zram-generator.conf" /etc/systemd/zram-generator.conf 2>/dev/null || true
     sudo install -Dm644 "$REPO_DIR/system/earlyoom.conf" /etc/default/earlyoom 2>/dev/null || true
+    sudo install -Dm755 "$REPO_DIR/system/pee-cpupower-helper" /usr/local/bin/pee-cpupower-helper 2>/dev/null || true
+    if [ -x /usr/local/bin/pee-cpupower-helper ]; then
+        sudo tee /etc/sudoers.d/99-pee-cpupower >/dev/null <<EOF
+%wheel ALL=(root) NOPASSWD: /usr/local/bin/pee-cpupower-helper performance, /usr/local/bin/pee-cpupower-helper balanced, /usr/local/bin/pee-cpupower-helper power-saver, /usr/local/bin/pee-cpupower-helper status
+${USER} ALL=(root) NOPASSWD: /usr/local/bin/pee-cpupower-helper performance, /usr/local/bin/pee-cpupower-helper balanced, /usr/local/bin/pee-cpupower-helper power-saver, /usr/local/bin/pee-cpupower-helper status
+EOF
+        sudo chmod 0440 /etc/sudoers.d/99-pee-cpupower 2>/dev/null || true
+        if command -v visudo >/dev/null 2>&1 && ! sudo visudo -cf /etc/sudoers.d/99-pee-cpupower >/dev/null 2>&1; then
+            sudo rm -f /etc/sudoers.d/99-pee-cpupower 2>/dev/null || true
+        fi
+        sudo mkdir -p /etc/modprobe.d 2>/dev/null || true
+        printf 'options processor ignore_ppc=1\n' | sudo tee /etc/modprobe.d/99-pee-cpupower.conf >/dev/null 2>&1 || true
+        sudo /usr/local/bin/pee-cpupower-helper performance >/dev/null 2>&1 || true
+    fi
     sudo sysctl --system >/dev/null 2>&1 || true
     sudo systemctl daemon-reload 2>/dev/null || true
-    sudo systemctl enable --now earlyoom ananicy-cpp 2>/dev/null || true
+    sudo systemctl enable --now earlyoom ananicy-cpp cpupower.service 2>/dev/null || true
 
     # ONLY build yay-bin / touch AUR when an AUR package was actually requested!
     if [ "${#ALL_AUR_PKGS[@]}" -gt 0 ]; then

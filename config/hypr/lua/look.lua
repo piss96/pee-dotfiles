@@ -3,8 +3,8 @@
 
 hl.config({
     general = {
-        gaps_in = 5,
-        gaps_out = 10,
+        gaps_in = 4,
+        gaps_out = 6,
         border_size = 1,
         col = {
             active_border = { colors = { "rgba(89b4faff)", "rgba(b4befeee)" }, angle = 45 },
@@ -54,3 +54,10 @@ hl.config({
         focus_on_activate = true,
     },
 })
+
+-- Smart Gaps: single tiled windows and maximized windows scale edge-to-edge with ZERO gap
+hl.workspace_rule({ workspace = "w[tv1]s[false]", gaps_out = 0, gaps_in = 0 })
+hl.workspace_rule({ workspace = "f[1]s[false]", gaps_out = 0, gaps_in = 0 })
+hl.window_rule({ name = "smart-gaps-single", match = { float = false, workspace = "w[tv1]s[false]" }, border_size = 0, rounding = 0 })
+hl.window_rule({ name = "smart-gaps-maximized", match = { float = false, workspace = "f[1]s[false]" }, border_size = 0, rounding = 0 })
+
