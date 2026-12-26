@@ -211,11 +211,11 @@ def build_waybar_page(
     style_group.add(
         make_slider_row(
             "Bar Height",
-            "Slim default is 28 px (30 px with stacked weather)",
-            24,
+            "Slim default is 26 px (28 px with stacked weather)",
+            22,
             44,
             1,
-            int(wb.get("height", 28)),
+            int(wb.get("height", 26)),
             lambda v: (wb.__setitem__("height", int(round(v))), mark_dirty(), refresh_preview()),
             fmt=lambda v: f"{int(round(v))} px",
             icon_name="zoom-fit-best-symbolic",

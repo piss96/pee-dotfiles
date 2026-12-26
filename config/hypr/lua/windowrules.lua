@@ -5,9 +5,9 @@ hl.window_rule({
     name = "pee-settings",
     match = { class = "^(dev\\.piss96\\.pee\\.Settings|pee-settings)$" },
     float = true,
-    -- Percent-based sizing & max_size clamp so Settings fits cleanly on scaled displays
-    size = { "monitor_w * 0.72", "monitor_h * 0.78" },
-    max_size = { "monitor_w * 0.86", "monitor_h * 0.86" },
+    -- Compact percent-based sizing & max_size clamp so Settings never feels oversized
+    size = { "monitor_w * 0.62", "monitor_h * 0.70" },
+    max_size = { "monitor_w * 0.78", "monitor_h * 0.80" },
     center = true,
 })
 
@@ -18,7 +18,7 @@ hl.window_rule({
     border_size = 0,
     no_shadow = true,
     no_blur = true,
-    size = { "monitor_w * 1.0", "monitor_h * 0.78" },
+    size = { "monitor_w * 0.96", "monitor_h * 0.66" },
     center = true,
 })
 
@@ -35,8 +35,8 @@ hl.window_rule({
     name = "pee-exe-runner",
     match = { class = "^(dev\\.piss96\\.pee\\.ExeRunner|pee-exe-runner)$" },
     float = true,
-    size = { "monitor_w * 0.44", "monitor_h * 0.58" },
-    max_size = { "monitor_w * 0.76", "monitor_h * 0.80" },
+    size = { "monitor_w * 0.36", "monitor_h * 0.48" },
+    max_size = { "monitor_w * 0.58", "monitor_h * 0.68" },
     center = true,
 })
 
@@ -44,8 +44,8 @@ hl.window_rule({
     name = "pee-updater",
     match = { class = "^(dev\\.piss96\\.pee\\.Updater|pee-updater)$" },
     float = true,
-    size = { "monitor_w * 0.40", "monitor_h * 0.46" },
-    max_size = { "monitor_w * 0.70", "monitor_h * 0.76" },
+    size = { "monitor_w * 0.34", "monitor_h * 0.40" },
+    max_size = { "monitor_w * 0.56", "monitor_h * 0.62" },
     center = true,
 })
 
@@ -131,13 +131,13 @@ hl.layer_rule({
 })
 
 -- ── Browser Download / Save / Open File Choosers & Portal Popups ──────────────
--- Prevents oversized GTK/Qt file pickers from hiding the folder sidebar & Save/Cancel buttons
+-- Compact centered file pickers so folder sidebar & Save/Cancel buttons are always visible
 hl.window_rule({
     name = "pee-portal-dialogs",
     match = { class = "^(xdg-desktop-portal-gtk|xdg-desktop-portal-gnome|xdg-desktop-portal-kde|xdg-desktop-portal-hyprland|org\\.freedesktop\\.impl\\.portal\\.desktop\\..*)$" },
     float = true,
-    size = { "monitor_w * 0.62", "monitor_h * 0.68" },
-    max_size = { "monitor_w * 0.78", "monitor_h * 0.80" },
+    size = { "monitor_w * 0.52", "monitor_h * 0.58" },
+    max_size = { "monitor_w * 0.68", "monitor_h * 0.72" },
     center = true,
 })
 
@@ -145,17 +145,17 @@ hl.window_rule({
     name = "pee-file-dialogs",
     match = { title = "^(Open File|Open Files|Open Folder|Open Directory|Open Image|Open|Save File|Save As|Save Image|Save Page|Save Link|Save|Select File|Select Files|Select Folder|Select Directory|Select a File|Choose File|Choose Files|Choose Folder|File Upload|Upload File|Enter name of file to save to.*|All Files|Confirm Replace)$" },
     float = true,
-    size = { "monitor_w * 0.62", "monitor_h * 0.68" },
-    max_size = { "monitor_w * 0.78", "monitor_h * 0.80" },
+    size = { "monitor_w * 0.52", "monitor_h * 0.58" },
+    max_size = { "monitor_w * 0.68", "monitor_h * 0.72" },
     center = true,
 })
 
--- Clamp any modal dialog (browser download/print/confirm popups) so it always fits inside the screen
+-- Clamp any modal dialog (browser download/print/confirm popups) so it stays compact inside the screen
 hl.window_rule({
     name = "pee-modal-dialogs",
     match = { modal = true },
     float = true,
-    max_size = { "monitor_w * 0.76", "monitor_h * 0.78" },
+    max_size = { "monitor_w * 0.64", "monitor_h * 0.68" },
     center = true,
 })
 
@@ -164,8 +164,8 @@ hl.window_rule({
     name = "pee-utility-panels",
     match = { class = "^(pwvucontrol|pavucontrol|blueman-manager|nm-connection-editor|file-roller|org\\.gnome\\.FileRoller)$" },
     float = true,
-    size = { "monitor_w * 0.56", "monitor_h * 0.64" },
-    max_size = { "monitor_w * 0.76", "monitor_h * 0.78" },
+    size = { "monitor_w * 0.46", "monitor_h * 0.54" },
+    max_size = { "monitor_w * 0.64", "monitor_h * 0.68" },
     center = true,
 })
 
@@ -173,7 +173,7 @@ hl.window_rule({
     name = "pee-utility-popups",
     match = { class = "^(org\\.gnome\\.Calculator|imv|org\\.gnome\\.Loupe|loupe|zenity|yad|kdialog)$" },
     float = true,
-    max_size = { "monitor_w * 0.76", "monitor_h * 0.78" },
+    max_size = { "monitor_w * 0.64", "monitor_h * 0.68" },
     center = true,
 })
 
@@ -181,7 +181,7 @@ hl.window_rule({
     name = "steam-popups",
     match = { class = "^(steam)$", title = "^(Friends List|Steam Settings|Sign in to Steam|Special Offers)$" },
     float = true,
-    max_size = { "monitor_w * 0.72", "monitor_h * 0.76" },
+    max_size = { "monitor_w * 0.62", "monitor_h * 0.68" },
     center = true,
 })
 
@@ -191,7 +191,7 @@ hl.window_rule({
     float = true,
     pin = true,
     keep_aspect_ratio = true,
-    size = { "monitor_w * 0.28", "monitor_h * 0.28" },
+    size = { "monitor_w * 0.24", "monitor_h * 0.24" },
 })
 
 -- ── Windows (.exe / Wine / Proton) & Gaming XWayland Ergonomics ───────────────

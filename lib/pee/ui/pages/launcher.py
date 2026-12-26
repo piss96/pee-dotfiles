@@ -63,11 +63,11 @@ def build_launcher_page(
     main_group.add(
         make_slider_row(
             "Width",
-            "Compact default: 520 px",
-            380,
+            "Compact default: 460 px",
+            340,
             960,
             20,
-            int(ln.get("width", 520)),
+            int(ln.get("width", 460)),
             lambda v: (ln.__setitem__("width", int(round(v))), mark_dirty()),
             fmt=lambda v: f"{int(round(v))} px",
             icon_name="view-fullscreen-symbolic",
@@ -77,11 +77,11 @@ def build_launcher_page(
     main_group.add(
         make_slider_row(
             "Height",
-            "Compact default: 380 px",
-            280,
+            "Compact default: 340 px",
+            260,
             760,
             20,
-            int(ln.get("height", 380)),
+            int(ln.get("height", 340)),
             lambda v: (ln.__setitem__("height", int(round(v))), mark_dirty()),
             fmt=lambda v: f"{int(round(v))} px",
             icon_name="zoom-fit-best-symbolic",

@@ -99,7 +99,7 @@ class PeeSettingsApp(Adw.Application):
 
         win = Adw.ApplicationWindow(application=self, title="pee-dotfiles Settings")
         win.add_css_class("pee-app-window")
-        win.set_default_size(1040, 690)
+        win.set_default_size(880, 600)
         accent = str(self.settings.get("home", {}).get("accent_color", "#89b4fa"))
         apply_css(win.get_display(), accent)
 
@@ -146,8 +146,8 @@ class PeeSettingsApp(Adw.Application):
         apply_btn.connect("clicked", lambda *_: do_apply())
 
         split = Adw.NavigationSplitView()
-        split.set_min_sidebar_width(216)
-        split.set_max_sidebar_width(244)
+        split.set_min_sidebar_width(196)
+        split.set_max_sidebar_width(218)
 
         # ── Serpantinum-Style Minimalist Sidebar ──────────────────────────────
         sidebar_toolbar = Adw.ToolbarView()

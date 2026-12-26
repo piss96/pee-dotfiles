@@ -83,11 +83,11 @@ def build_dock_page(
     beh_group.add(
         make_slider_row(
             "Icon Size",
-            "",
-            28,
-            72,
+            "Compact default: 36 px",
+            24,
+            64,
             2,
-            int(dock.get("icon_size", 42)),
+            int(dock.get("icon_size", 36)),
             lambda v: (dock.__setitem__("icon_size", int(round(v))), mark_dirty()),
             fmt=lambda v: f"{int(round(v))} px",
             icon_name="zoom-in-symbolic",

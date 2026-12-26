@@ -29,12 +29,27 @@ def build_css(accent_hex: str = "#89b4fa") -> str:
     acc_72 = f"rgba({r}, {g}, {b}, 0.72)"
 
     return f"""
+/* ── Explicit Dark Palette Tokens (guards against light-mode portal fallback) ─ */
+@define-color window_bg_color #0f1015;
+@define-color window_fg_color #eceef4;
+@define-color view_bg_color #14151c;
+@define-color view_fg_color #eceef4;
+@define-color headerbar_bg_color #0f1015;
+@define-color headerbar_fg_color #eceef4;
+@define-color card_bg_color #171821;
+@define-color card_fg_color #eceef4;
+@define-color popover_bg_color #1b1c26;
+@define-color popover_fg_color #eceef4;
+@define-color dialog_bg_color #14151c;
+@define-color dialog_fg_color #eceef4;
+
 /* ── Calm Matte Obsidian Settings Window (Serpantinum-Inspired) ───────────── */
 window.pee-app-window,
 window.pee-app-window.background {{
     background-color: #0f1015;
     background-image: none;
     color: #eceef4;
+    font-size: 12px;
 }}
 
 /* ── Transparent Layer-Shell Overlay Windows (NEVER opaque!) ──────────────── */
@@ -57,8 +72,8 @@ window.pee-app-window headerbar {{
     background-color: #0f1015;
     border-bottom: none;
     box-shadow: none;
-    min-height: 46px;
-    padding: 4px 10px;
+    min-height: 40px;
+    padding: 3px 8px;
 }}
 
 window.pee-app-window .pee-sidebar-pane headerbar {{
@@ -73,19 +88,19 @@ window.pee-app-window adwpreferencespage {{
 }}
 
 window.pee-app-window preferencesgroup {{
-    margin-bottom: 10px;
+    margin-bottom: 8px;
 }}
 
 window.pee-app-window preferencesgroup > box > box > label.heading {{
     color: #e9ecf5;
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 700;
     letter-spacing: 0.1px;
 }}
 
 window.pee-app-window preferencesgroup > box > box > label.description {{
     color: #8b92a8;
-    font-size: 11.5px;
+    font-size: 11px;
 }}
 
 /* ── Serpantinum-Style Minimalist Sidebar ─────────────────────────────────── */
@@ -97,10 +112,10 @@ window.pee-app-window .pee-sidebar-pane {{
 window.pee-app-window .pee-sidebar-search {{
     background-color: #1b1c25;
     border: 1px solid rgba(255, 255, 255, 0.07);
-    border-radius: 10px;
+    border-radius: 9px;
     color: #eceef4;
-    padding: 4px 10px;
-    margin: 2px 10px 6px 10px;
+    padding: 3px 9px;
+    margin: 2px 8px 5px 8px;
 }}
 
 window.pee-app-window .pee-sidebar-search:focus-within {{
@@ -111,9 +126,9 @@ window.pee-app-window .pee-sidebar-search:focus-within {{
 window.pee-app-window .pee-sidebar-search-btn {{
     background-color: transparent;
     border: none;
-    border-radius: 9px;
-    min-width: 30px;
-    min-height: 30px;
+    border-radius: 8px;
+    min-width: 28px;
+    min-height: 28px;
     padding: 0;
     color: #9ba2b8;
     transition: background-color 130ms ease, color 130ms ease;
@@ -128,13 +143,13 @@ window.pee-app-window .pee-sidebar-search-btn:checked {{
 window.pee-app-window .navigation-sidebar {{
     background-color: #14151c;
     border-right: none;
-    padding: 4px 10px 10px 10px;
+    padding: 4px 8px 8px 8px;
 }}
 
 window.pee-app-window .navigation-sidebar row {{
-    border-radius: 10px;
+    border-radius: 9px;
     margin: 1px 0;
-    padding: 2px 4px;
+    padding: 1px 4px;
     color: #9da4b8;
     border: none;
     transition: background-color 130ms ease, color 130ms ease;
@@ -167,10 +182,10 @@ window.pee-app-window .navigation-sidebar row.pee-sidebar-cat:hover {{
 window.pee-app-window .pee-sidebar-cat-btn {{
     background-color: transparent;
     border: none;
-    border-radius: 8px;
+    border-radius: 7px;
     padding: 3px 8px;
     color: #8d94ab;
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 700;
     box-shadow: none;
 }}
@@ -196,15 +211,15 @@ window.pee-app-window .pee-sidebar-sep {{
 
 window.pee-app-window .pee-sidebar-footer {{
     border-top: 1px solid rgba(255, 255, 255, 0.05);
-    padding: 6px 10px 8px 10px;
+    padding: 5px 8px 6px 8px;
     background-color: #14151c;
 }}
 
 window.pee-app-window .pee-sidebar-footer-btn {{
     background-color: transparent;
     border: none;
-    border-radius: 10px;
-    padding: 7px 10px;
+    border-radius: 9px;
+    padding: 6px 9px;
     color: #9da4b8;
     font-weight: 500;
     transition: background-color 130ms ease, color 130ms ease;
@@ -227,7 +242,7 @@ window.pee-app-window switch:checked {{
 
 /* ── Clean Tonal Cards, Boxed Lists & Calm Rows ───────────────────────────── */
 window.pee-app-window row.activatable .subtitle {{
-    font-size: 11.5px;
+    font-size: 11px;
     color: #8c93a9;
 }}
 
@@ -235,15 +250,15 @@ window.pee-app-window list.boxed-list {{
     background-color: #171821;
     background-image: none;
     border: 1px solid rgba(255, 255, 255, 0.055);
-    border-radius: 14px;
+    border-radius: 12px;
     box-shadow: none;
 }}
 
 window.pee-app-window list.boxed-list > row {{
     background-color: transparent;
-    min-height: 50px;
-    padding-top: 2px;
-    padding-bottom: 2px;
+    min-height: 44px;
+    padding-top: 1px;
+    padding-bottom: 1px;
 }}
 
 window.pee-app-window list.boxed-list > row:not(:last-child) {{
@@ -257,7 +272,7 @@ window.pee-app-window button.suggested-action {{
     color: #111116;
     font-weight: 700;
     border-radius: 999px;
-    padding: 5px 16px;
+    padding: 4px 14px;
     border: none;
     box-shadow: 0 2px 10px {acc_22};
     transition: all 140ms ease;
@@ -274,7 +289,7 @@ window.pee-app-window button.pee-apply-idle {{
     color: #9ba3b8;
     font-weight: 600;
     border-radius: 999px;
-    padding: 5px 15px;
+    padding: 4px 13px;
     border: 1px solid rgba(255, 255, 255, 0.07);
     box-shadow: none;
     transition: all 140ms ease;
@@ -289,23 +304,23 @@ window.pee-app-window button.pee-apply-idle:hover {{
 .pee-icon-badge {{
     background-color: rgba(255, 255, 255, 0.055);
     color: #b5bdd3;
-    border-radius: 9px;
-    min-width: 30px;
-    min-height: 30px;
+    border-radius: 8px;
+    min-width: 28px;
+    min-height: 28px;
 }}
 
 .pee-icon-badge-accent {{
     background-color: {acc_16};
     color: {accent};
-    border-radius: 9px;
-    min-width: 30px;
-    min-height: 30px;
+    border-radius: 8px;
+    min-width: 28px;
+    min-height: 28px;
 }}
 
 .pee-seg-group {{
     background-color: #111218;
     border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 10px;
+    border-radius: 9px;
     padding: 2px;
 }}
 
@@ -314,11 +329,11 @@ window.pee-app-window button.pee-apply-idle:hover {{
     background-image: none;
     color: #9da4ba;
     border: none;
-    border-radius: 8px;
-    padding: 4px 12px;
-    font-size: 11.5px;
+    border-radius: 7px;
+    padding: 3px 10px;
+    font-size: 11px;
     font-weight: 600;
-    min-height: 26px;
+    min-height: 24px;
     box-shadow: none;
     transition: background-color 130ms ease, color 130ms ease;
 }}
@@ -328,11 +343,11 @@ window.pee-app-window button.pee-apply-idle:hover {{
     background-image: none;
     color: #9da4ba;
     border: none;
-    border-radius: 8px;
-    padding: 3px 9px;
-    font-size: 11px;
+    border-radius: 7px;
+    padding: 2px 8px;
+    font-size: 10.5px;
     font-weight: 600;
-    min-height: 24px;
+    min-height: 22px;
     box-shadow: none;
     transition: background-color 130ms ease, color 130ms ease;
 }}
@@ -351,14 +366,14 @@ window.pee-app-window button.pee-apply-idle:hover {{
 }}
 
 .pee-tab-bar-wrap {{
-    padding: 2px 16px 8px 16px;
+    padding: 0px 14px 6px 14px;
 }}
 
 .pee-tab-bar {{
     background-color: #171821;
     border: 1px solid rgba(255, 255, 255, 0.06);
     border-radius: 999px;
-    padding: 3px;
+    padding: 2px;
 }}
 
 .pee-tab-btn {{
@@ -367,8 +382,8 @@ window.pee-app-window button.pee-apply-idle:hover {{
     color: #99a0b6;
     border: none;
     border-radius: 999px;
-    padding: 5px 14px;
-    font-size: 12px;
+    padding: 4px 12px;
+    font-size: 11.5px;
     font-weight: 600;
     box-shadow: none;
     transition: background-color 140ms ease, color 140ms ease;
@@ -388,19 +403,19 @@ window.pee-app-window button.pee-apply-idle:hover {{
 .pee-value-pill {{
     background-color: rgba(255, 255, 255, 0.06);
     color: #dde3f2;
-    border-radius: 7px;
-    padding: 2px 7px;
-    min-width: 44px;
+    border-radius: 6px;
+    padding: 2px 6px;
+    min-width: 40px;
     font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
-    font-size: 10.5px;
+    font-size: 10px;
     font-weight: 600;
 }}
 
 .pee-pos-canvas {{
     background-color: #13141c;
     border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 14px;
-    padding: 12px;
+    border-radius: 12px;
+    padding: 10px;
 }}
 
 .pee-pos-tile {{
@@ -408,9 +423,9 @@ window.pee-app-window button.pee-apply-idle:hover {{
     background-image: none;
     color: #a3aac0;
     border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 9px;
-    padding: 7px 10px;
-    font-size: 11px;
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 10.5px;
     font-weight: 600;
     box-shadow: none;
     transition: all 130ms ease;
@@ -431,23 +446,23 @@ window.pee-app-window button.pee-apply-idle:hover {{
 .pee-empty-card {{
     background-color: #171821;
     border: 1px dashed rgba(255, 255, 255, 0.09);
-    border-radius: 14px;
-    padding: 28px 20px;
+    border-radius: 12px;
+    padding: 22px 16px;
 }}
 
 .pee-spec-cell {{
     background-color: #171821;
     border: 1px solid rgba(255, 255, 255, 0.055);
-    border-radius: 12px;
-    padding: 11px 14px;
+    border-radius: 11px;
+    padding: 9px 12px;
 }}
 
 .pee-quick-tile {{
     background-color: #171821;
     background-image: none;
     border: 1px solid rgba(255, 255, 255, 0.055);
-    border-radius: 13px;
-    padding: 11px 13px;
+    border-radius: 11px;
+    padding: 9px 11px;
     color: #eceef4;
     transition: all 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }}
@@ -462,41 +477,41 @@ window.pee-app-window button.pee-apply-idle:hover {{
     background-color: #171821;
     background-image: none;
     border: 1px solid rgba(255, 255, 255, 0.055);
-    border-radius: 14px;
-    padding: 14px;
+    border-radius: 12px;
+    padding: 12px;
 }}
 
 .pee-hero-card {{
     background-color: #171821;
     background-image: linear-gradient(135deg, {acc_10} 0%, rgba(23, 24, 33, 0.0) 54%);
     border: 1px solid rgba(255, 255, 255, 0.065);
-    border-radius: 16px;
-    padding: 16px 18px;
+    border-radius: 14px;
+    padding: 13px 15px;
 }}
 
 .pee-stat-card {{
     background-color: #171821;
     background-image: none;
     border: 1px solid rgba(255, 255, 255, 0.055);
-    border-radius: 13px;
-    padding: 12px 14px;
+    border-radius: 11px;
+    padding: 10px 12px;
 }}
 
 .pee-wp-hero {{
-    border-radius: 15px;
+    border-radius: 13px;
     border: 1px solid rgba(255, 255, 255, 0.07);
     background-color: #14151c;
 }}
 
 .pee-wp-hero-overlay {{
     background-image: linear-gradient(180deg, rgba(15, 16, 21, 0.0) 0%, rgba(15, 16, 21, 0.88) 100%);
-    padding: 14px 16px;
+    padding: 12px 14px;
 }}
 
 /* Circular avatar frame: always 1:1 square + round, image COVER-crops cleanly inside */
 .pee-avatar-frame {{
-    min-width: 72px;
-    min-height: 72px;
+    min-width: 62px;
+    min-height: 62px;
     border-radius: 9999px;
     border: 2px solid rgba(255, 255, 255, 0.16);
     background-color: #20212b;
@@ -723,9 +738,9 @@ window.pee-app-window button.pee-apply-idle:hover {{
 }}
 
 .launcher-search {{
-    font-size: 13.5px;
-    padding: 7px 12px;
-    border-radius: 10px;
+    font-size: 12.5px;
+    padding: 6px 10px;
+    border-radius: 9px;
     background-color: rgba(255, 255, 255, 0.06);
     border: 1px solid rgba(255, 255, 255, 0.10);
     color: #ffffff;
@@ -873,20 +888,20 @@ window.pee-app-window button.pee-apply-idle:hover {{
     background-color: rgba(17, 17, 23, 0.90);
     background-image: none;
     border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 22px;
-    padding: 20px 24px;
+    border-radius: 18px;
+    padding: 14px 18px;
     box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62);
 }}
 
 .power-tile {{
-    min-width: 92px;
-    min-height: 92px;
-    border-radius: 16px;
+    min-width: 78px;
+    min-height: 78px;
+    border-radius: 13px;
     background-color: #1c1c24;
     background-image: none;
     border: 1px solid rgba(255, 255, 255, 0.09);
     color: #eef1f8;
-    padding: 10px 8px;
+    padding: 8px 6px;
     transition: all 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }}
 
@@ -939,6 +954,19 @@ def apply_css(display: object, accent_hex: str | None = None) -> None:
 
     gi.require_version("Gtk", "4.0")
     from gi.repository import Gtk  # type: ignore
+
+    try:
+        gi.require_version("Adw", "1")
+        from gi.repository import Adw  # type: ignore
+
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+    except Exception:
+        try:
+            gtk_settings = Gtk.Settings.get_for_display(display)  # type: ignore[arg-type]
+            if gtk_settings is not None:
+                gtk_settings.set_property("gtk-application-prefer-dark-theme", True)
+        except Exception:
+            pass
 
     if accent_hex is None:
         try:

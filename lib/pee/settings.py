@@ -171,6 +171,7 @@ def get_default_settings() -> dict[str, Any]:
             "corner_rounding": 6,
             "border_size": 1,
             "smart_gaps": False,
+            "ui_font_size": 9,
             "fastfetch_logo_mode": "default",  # default | image | ascii
             "fastfetch_logo_path": "",
             "keybinds": get_default_keybinds(),
@@ -203,6 +204,7 @@ def get_default_settings() -> dict[str, Any]:
             },
         },
         "screen": {
+            "default_scale": "1",  # "0.85" | "1" | "1.25" | "1.5" | "auto"
             "monitors": {},  # name -> {resolution, refresh, scale, position, transform, vrr, disabled}
             "nightlight": {
                 "enabled": False,
@@ -233,7 +235,7 @@ def get_default_settings() -> dict[str, Any]:
             "autohide": False,
             "autohide_delay_ms": 400,
             "position": "bottom",  # bottom | left | right
-            "icon_size": 42,
+            "icon_size": 36,
             "transparency": 0.58,
             "hover_animation": True,
             "click_animation": True,
@@ -251,8 +253,8 @@ def get_default_settings() -> dict[str, Any]:
             "mode": "float",  # fill | float | autohide-float | autohide-fill
             "transparency": 0.78,
             "max_workspaces": 8,
-            "height": 28,
-            "width": 36,
+            "height": 26,
+            "width": 34,
             "modules_left": [
                 "custom/search",
                 "custom/settings",
@@ -273,7 +275,7 @@ def get_default_settings() -> dict[str, Any]:
             ],
         },
         "tray": {
-            "icon_size": 15,
+            "icon_size": 14,
             "spacing": 6,
             "reverse_direction": False,
             "show_network_applet": False,
@@ -287,8 +289,8 @@ def get_default_settings() -> dict[str, Any]:
             "show_applications": True,
             "show_history": True,
             "show_clipboard": True,
-            "width": 520,
-            "height": 380,
+            "width": 460,
+            "height": 340,
             "transparency": 0.92,
             "max_history_items": 40,
             "history_dirs": [

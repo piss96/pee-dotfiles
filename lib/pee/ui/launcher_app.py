@@ -406,8 +406,8 @@ def launch_launcher(initial_tab: str | None = None) -> int:
 
             ln = self.settings.get("launcher", {})
             accent = str(self.settings.get("home", {}).get("accent_color", "#89b4fa"))
-            card_w = max(380, int(ln.get("width", 520)))
-            card_h = max(280, int(ln.get("height", 380)))
+            card_w = max(340, int(ln.get("width", 460)))
+            card_h = max(260, int(ln.get("height", 340)))
             ln_pos = str(ln.get("position", "center"))
             ln_alpha = max(0.55, min(0.98, float(ln.get("transparency", 0.92))))
 

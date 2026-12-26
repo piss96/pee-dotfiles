@@ -53,7 +53,7 @@ def build_home_page(
 
     # Circular 1:1 avatar frame (never stretches into an oval)
     avatar_frame = Gtk.Box()
-    avatar_frame.set_size_request(72, 72)
+    avatar_frame.set_size_request(62, 62)
     avatar_frame.set_halign(Gtk.Align.CENTER)
     avatar_frame.set_valign(Gtk.Align.CENTER)
     avatar_frame.set_overflow(Gtk.Overflow.HIDDEN)

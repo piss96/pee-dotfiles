@@ -87,6 +87,31 @@ def build_appearance_page(
         "notify::active",
         lambda r, *_: (home.__setitem__("auto_theme_matugen", r.get_active()), _sync_accent_dim(), mark_dirty()),
     )
+
+    font_row = Adw.ActionRow(
+        title="UI Text Size",
+        subtitle="Applies globally to GTK3, GTK4, file dialogs, and Settings",
+    )
+    add_row_icon(font_row, "font-select-symbolic")
+    try:
+        cur_font_sz = f"{float(home.get('ui_font_size', 9)):g}"
+    except (TypeError, ValueError):
+        cur_font_sz = "9"
+    if cur_font_sz not in ("8.5", "9", "10", "11"):
+        cur_font_sz = "9"
+
+    def _on_font_size(val: str) -> None:
+        home["ui_font_size"] = float(val) if "." in val else int(val)
+        mark_dirty()
+
+    font_seg = make_segmented_control(
+        [("8.5", "8.5 pt"), ("9", "9 pt"), ("10", "10 pt"), ("11", "11 pt")],
+        cur_font_sz,
+        _on_font_size,
+        compact=True,
+    )
+    font_row.add_suffix(font_seg)
+    theme_group.add(font_row)
     page.add(theme_group)
 
     # ── 2. Window Shape & Gaps ────────────────────────────────────────────────

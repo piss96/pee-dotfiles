@@ -359,7 +359,7 @@ def launch_dock(only_if_enabled: bool = False) -> int:
             dock_cfg = self.settings.get("dock", {})
             pos = str(dock_cfg.get("position", "bottom"))
             vertical = pos in ("left", "right")
-            icon_size = int(dock_cfg.get("icon_size", 42))
+            icon_size = int(dock_cfg.get("icon_size", 36))
             hover_anim = bool(dock_cfg.get("hover_animation", True))
             running = _running_classes()
 

@@ -469,7 +469,11 @@ fi
 
 # ── 8. Generate User Configs from settings.json & Enable Background Timers ────
 info "Generating personalized configs from settings.json..."
-pee-apply --no-reload
+if command -v hyprctl >/dev/null 2>&1 && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    pee-apply || pee-apply --no-reload
+else
+    pee-apply --no-reload
+fi
 
 if command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
     systemctl --user daemon-reload || true
@@ -485,10 +489,8 @@ done
 
 # ── 9. Live-Apply Into The Running Session (no reboot needed) ─────────────────
 if command -v hyprctl >/dev/null 2>&1 && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
-    info "Reloading the running Hyprland session so keybinds, look & autostart apply immediately..."
-    hyprctl reload || true
-    # Give the reload a beat, then start the user daemons that a fresh session would
-    # have spawned (waybar, swaync, wallpaper, watchers) without a logout:
+    info "Syncing running session daemons (wallpaper, watchers, bar & notifications)..."
+    # Start any user daemons that a fresh session would have spawned without a logout:
     if ! pgrep -x "pee-wallpaper-daemon" >/dev/null 2>&1; then
         "$HOME/.local/bin/pee-wallpaper-daemon" restore >/dev/null 2>&1 &
     fi

@@ -535,16 +535,23 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertEqual(resolve_icon_name(None, ""), "application-x-executable-symbolic")
         self.assertEqual(resolve_icon_name(None, "preferences-system"), "preferences-system")
 
-        # 2. GTK3 & GTK4 settings.ini generation
+        # 2. GTK3 & GTK4 settings.ini generation (compact Inter 9 default + customizable ui_font_size)
         orig_gtk = (gen.GTK3_DIR, gen.GTK4_DIR)
         try:
             gen.GTK3_DIR = self.tmp_path / "gtk-3.0"
             gen.GTK4_DIR = self.tmp_path / "gtk-4.0"
-            g3, g4 = gen.generate_gtk_settings(get_default_settings())
+            s_gtk = get_default_settings()
+            g3, g4 = gen.generate_gtk_settings(s_gtk)
             for p in (g3, g4):
                 txt = p.read_text(encoding="utf-8")
                 self.assertIn("gtk-application-prefer-dark-theme=1", txt)
-                self.assertIn("gtk-font-name=Inter 10", txt)
+                self.assertIn("gtk-font-name=Inter 9", txt)
+                self.assertIn("gtk-cursor-theme-size=20", txt)
+
+            s_gtk["home"]["ui_font_size"] = 8.5
+            g3_s, g4_s = gen.generate_gtk_settings(s_gtk)
+            for p in (g3_s, g4_s):
+                self.assertIn("gtk-font-name=Inter 8.5", p.read_text(encoding="utf-8"))
         finally:
             gen.GTK3_DIR, gen.GTK4_DIR = orig_gtk
 
@@ -671,18 +678,28 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertIn("tooltip", wb_perf_data)
         self.assertIn(wb_perf_data["class"], ("performance", "balanced", "power-saver"))
 
-        # 4. Compact Caelestia Waybar + Propo font + Matugen Material 3 + Smaller Launcher + Ultra-small gaps + 6px rounding
-        self.assertEqual(s["waybar"]["height"], 28)
+        # 4. Compact Caelestia Waybar + 1:1 Global Scaling + Smaller Launcher/Dock/SwayNC/Dialogs
+        self.assertEqual(s["screen"]["default_scale"], "1")
+        self.assertEqual(s["home"]["ui_font_size"], 9)
+        self.assertEqual(s["waybar"]["height"], 26)
+        self.assertEqual(s["waybar"]["width"], 34)
         self.assertAlmostEqual(s["waybar"]["transparency"], 0.78)
         self.assertEqual(s["home"]["corner_rounding"], 6)
         self.assertFalse(s["home"]["smart_gaps"])
-        self.assertEqual(s["launcher"]["width"], 520)
-        self.assertEqual(s["launcher"]["height"], 380)
+        self.assertEqual(s["launcher"]["width"], 460)
+        self.assertEqual(s["launcher"]["height"], 340)
+        self.assertEqual(s["dock"]["icon_size"], 36)
         self.assertEqual(s["launcher"]["position"], "center")
         self.assertEqual(
             [p[0] for p in LAUNCHER_POSITIONS],
             ["center", "top-center", "bottom-center", "left-center", "right-center"],
         )
+
+        # Global 1:1 toolkit scaling env vars (no HiDPI auto-zoom blowup on laptops)
+        env_lua = (REPO_ROOT / "config" / "hypr" / "lua" / "env.lua").read_text(encoding="utf-8")
+        self.assertIn('hl.env("GDK_SCALE", "1")', env_lua)
+        self.assertIn('hl.env("QT_AUTO_SCREEN_SCALE_FACTOR", "0")', env_lua)
+        self.assertIn('hl.env("XCURSOR_SIZE", "20")', env_lua)
 
         matugen_wb = (REPO_ROOT / "config" / "matugen" / "templates" / "waybar.css").read_text(encoding="utf-8")
         self.assertIn("window#waybar #workspaces button.active", matugen_wb)
@@ -690,19 +707,38 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertIn("@define-color pee_surface_high", matugen_wb)
         self.assertNotIn(":root {", matugen_wb)
 
-        # Clamped browser download / portal / modal dialogs so Save/Cancel buttons are never hidden off-screen
+        # Clamped & compact browser download / portal / modal / Settings dialogs
         wr = (REPO_ROOT / "config" / "hypr" / "lua" / "windowrules.lua").read_text(encoding="utf-8")
         self.assertNotIn("suppress-maximize-events", wr)
         self.assertIn('name = "pee-portal-dialogs"', wr)
         self.assertIn('name = "pee-file-dialogs"', wr)
         self.assertIn('name = "pee-modal-dialogs"', wr)
         self.assertIn("modal = true", wr)
-        self.assertIn('max_size = { "monitor_w * 0.78", "monitor_h * 0.80" }', wr)
+        self.assertIn('size = { "monitor_w * 0.62", "monitor_h * 0.70" }', wr)
+        self.assertIn('size = { "monitor_w * 0.52", "monitor_h * 0.58" }', wr)
+        self.assertIn('max_size = { "monitor_w * 0.68", "monitor_h * 0.72" }', wr)
 
-        orig = (gen.HYPR_CONF_D, gen.WAYBAR_DIR)
+        orig = (gen.HYPR_CONF_D, gen.WAYBAR_DIR, gen.SWAYNC_DIR)
         try:
             gen.HYPR_CONF_D = self.tmp_path / "hypr" / "lua"
             gen.WAYBAR_DIR = self.tmp_path / "waybar"
+            gen.SWAYNC_DIR = self.tmp_path / "swaync"
+
+            # Monitors default to crisp scale = 1 (never scale = "auto") and honor 1.25 / "auto"
+            mon_def = gen.generate_hypr_monitors(s).read_text(encoding="utf-8")
+            self.assertIn('scale = 1', mon_def)
+            self.assertNotIn('scale = "auto"', mon_def)
+            s["screen"]["default_scale"] = "1.25"
+            self.assertIn("scale = 1.25", gen.generate_hypr_monitors(s).read_text(encoding="utf-8"))
+            s["screen"]["default_scale"] = "auto"
+            self.assertIn('scale = "auto"', gen.generate_hypr_monitors(s).read_text(encoding="utf-8"))
+            s["screen"]["default_scale"] = "1"
+
+            # Compact SwayNC width (336 px)
+            snc_cfg, _snc_css = gen.generate_swaync(s)
+            snc_json = json.loads(snc_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(snc_json["notification-window-width"], 336)
+            self.assertEqual(snc_json["control-center-width"], 336)
             # Default: ultra-small 2px inner, 0px under top Waybar, 3px left/right/bottom peek, 6px corners
             look_txt = gen.generate_hypr_look(s).read_text(encoding="utf-8")
             self.assertIn("gaps_in = 2", look_txt)
@@ -743,7 +779,7 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
             self.assertNotIn("#power-profiles-daemon", css_txt)
             self.assertIn(".modules-left", css_txt)
         finally:
-            gen.HYPR_CONF_D, gen.WAYBAR_DIR = orig
+            gen.HYPR_CONF_D, gen.WAYBAR_DIR, gen.SWAYNC_DIR = orig
 
     def test_liquid_greeter_ipc_and_fast_installer(self) -> None:
         import socket as _sock

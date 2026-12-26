@@ -16,10 +16,10 @@ def esc(text: str) -> str:
     return GLib.markup_escape_text(str(text))
 
 
-def make_icon_badge(icon_name: str, accent: bool = False, size: int = 16) -> Gtk.Widget:
-    """Create a fixed 32x32 rounded icon container that never expands horizontally inside rows."""
+def make_icon_badge(icon_name: str, accent: bool = False, size: int = 15) -> Gtk.Widget:
+    """Create a fixed 28x28 rounded icon container that never expands horizontally inside rows."""
     box = Gtk.CenterBox()
-    box.set_size_request(32, 32)
+    box.set_size_request(28, 28)
     box.set_hexpand(False)
     box.set_vexpand(False)
     box.set_halign(Gtk.Align.START)

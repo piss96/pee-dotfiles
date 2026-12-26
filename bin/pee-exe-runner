@@ -70,7 +70,7 @@ def launch_gui_dialog(exe_file: str) -> int:
         def do_activate(self) -> None:
             win = Adw.ApplicationWindow(application=self, title="Windows App Runner")
             win.add_css_class("pee-app-window")
-            win.set_default_size(560, 460)
+            win.set_default_size(460, 380)
             apply_css(win.get_display(), str(settings.get("home", {}).get("accent_color", "#89b4fa")))
 
             tb = Adw.ToolbarView()

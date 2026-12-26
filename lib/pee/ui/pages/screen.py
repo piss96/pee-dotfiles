@@ -54,6 +54,24 @@ def build_screen_page(
     # ── Tab 1: Display & Blue Light Filter ────────────────────────────────────
     tab_display = Adw.PreferencesPage(title="Display", icon_name="video-display-symbolic")
 
+    scale_group = Adw.PreferencesGroup(
+        title="Global Scaling",
+        description="Controls scaling across all apps. Use 1.0× for crisp 1:1 sizing on 1080p–1440p screens.",
+    )
+    gscale_row = Adw.ActionRow(
+        title="Display Scale",
+        subtitle="1.0× native default (pick 1.25× or 1.5× for 4K HiDPI displays)",
+    )
+    add_row_icon(gscale_row, "zoom-original-symbolic", accent=True)
+
+    raw_def_scale = str(screen.get("default_scale", "1")).strip().lower()
+    try:
+        cur_def_scale = f"{float(raw_def_scale):g}" if raw_def_scale not in ("auto", "") else "auto"
+    except ValueError:
+        cur_def_scale = "1"
+    if cur_def_scale not in ("0.85", "1", "1.25", "1.5", "auto"):
+        cur_def_scale = "1"
+
     mon_group = Adw.PreferencesGroup(title="Monitor")
     detected = _detect_monitors()
     mon_names = [str(m.get("name", "eDP-1")) for m in detected]
@@ -73,8 +91,8 @@ def build_screen_page(
     add_row_icon(hz_row, "power-profile-performance-symbolic")
     mon_group.add(hz_row)
 
-    scale_adj = Gtk.Adjustment(value=1.0, lower=0.5, upper=3.0, step_increment=0.25)
-    scale_row = Adw.SpinRow(title="Display Scale", subtitle="1.00 = 100%, 1.25 = 125%, 1.50 = 150%", adjustment=scale_adj, digits=2)
+    scale_adj = Gtk.Adjustment(value=1.0, lower=0.5, upper=3.0, step_increment=0.05)
+    scale_row = Adw.SpinRow(title="Monitor Scale Override", subtitle="Fine-tune this display (0.85 = smaller, 1.00 = native)", adjustment=scale_adj, digits=2)
     add_row_icon(scale_row, "zoom-in-symbolic")
     mon_group.add(scale_row)
 
@@ -109,8 +127,15 @@ def build_screen_page(
 
         hz_val = str(saved.get("refresh", ""))
         hz_row.set_selected(hz_vals.index(hz_val) if hz_val in hz_vals else 0)
-        raw_scale = saved.get("scale", "auto")
-        scale_row.set_value(float(raw_scale) if str(raw_scale) not in ("auto", "") else float(m_info.get("scale", 1.0)))
+        raw_scale = saved.get("scale", screen.get("default_scale", "1"))
+        if str(raw_scale).strip().lower() in ("auto", ""):
+            scale_val = float(m_info.get("scale", 1.0))
+        else:
+            try:
+                scale_val = float(raw_scale)
+            except (TypeError, ValueError):
+                scale_val = 1.0
+        scale_row.set_value(scale_val)
         pos_val = str(saved.get("position", "auto"))
         rot_idx = int(saved.get("transform", m_info.get("transform", 0))) % 4
         pos_row.set_text(pos_val)
@@ -118,6 +143,26 @@ def build_screen_page(
         adv_mon.set_subtitle(f"{rot_labels[rot_idx]} • {pos_val}")
         vrr_row.set_active(bool(saved.get("vrr", m_info.get("vrr", False))))
         loading_mon[0] = False
+
+    def on_global_scale_change(val: str) -> None:
+        screen["default_scale"] = val
+        # Sync any saved per-monitor overrides so clicking a global preset always takes effect
+        parsed: str | float = val if val == "auto" else float(val)
+        for cfg in monitors_cfg.values():
+            if isinstance(cfg, dict):
+                cfg["scale"] = parsed
+        load_selected_monitor()
+        mark_dirty()
+
+    gscale_seg = make_segmented_control(
+        [("0.85", "0.85×"), ("1", "1.0×"), ("1.25", "1.25×"), ("1.5", "1.5×"), ("auto", "Auto")],
+        cur_def_scale,
+        on_global_scale_change,
+        compact=True,
+    )
+    gscale_row.add_suffix(gscale_seg)
+    scale_group.add(gscale_row)
+    tab_display.add(scale_group)
 
     def save_selected_monitor(*_args: Any) -> None:
         if loading_mon[0]:
