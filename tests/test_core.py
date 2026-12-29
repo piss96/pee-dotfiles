@@ -1031,14 +1031,19 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertIn('hl.exec_cmd("pee-waybar-start")', autostart_src)
         self.assertNotIn("Inter 10", autostart_src)
 
-        # 5. Waybar modules wired cleanly to pee-bar-popup (CPU/GPU/RAM share sysmon) & 26 px bar height
-        self.assertEqual(VALID_PANELS, ("wifi", "bluetooth", "sound", "battery", "sysmon", "notifications"))
+        # 5. Waybar modules wired cleanly to pee-bar-popup (media, CPU/GPU/RAM share sysmon) & 26 px bar height
+        from pee.ui.bar_popups import parse_lrc_lyrics
+
+        self.assertEqual(VALID_PANELS, ("media", "wifi", "bluetooth", "sound", "battery", "sysmon", "notifications"))
         orig_wb = gen.WAYBAR_DIR
         try:
             gen.WAYBAR_DIR = self.tmp_path / "wb_pop"
             wb_cfg, _wb_css = gen.generate_waybar(get_default_settings())
             wb_data = json.loads(wb_cfg.read_text(encoding="utf-8"))
             self.assertEqual(wb_data["height"], 26)
+            self.assertEqual(wb_data["mpris"]["on-click"], "pee-bar-popup media")
+            self.assertEqual(wb_data["mpris"]["on-click-right"], "playerctl play-pause")
+            self.assertEqual(wb_data["custom/cava"]["on-click"], "pee-bar-popup media")
             self.assertEqual(wb_data["network"]["on-click"], "pee-bar-popup wifi")
             self.assertEqual(wb_data["bluetooth"]["on-click"], "pee-bar-popup bluetooth")
             self.assertEqual(wb_data["wireplumber"]["on-click"], "pee-bar-popup sound")
@@ -1051,7 +1056,33 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         finally:
             gen.WAYBAR_DIR = orig_wb
 
-        # 6. Popup system readers work safely in headless environments
+        # 6. LRC lyrics parser & frosted popup / expander grey-box CSS overrides
+        parsed_lrc = parse_lrc_lyrics(
+            "[ti:Like a Tattoo]\n[01:40.25] I remember his hands\n[00:12.5] Quiet morning\n"
+        )
+        self.assertEqual(len(parsed_lrc), 2)
+        self.assertAlmostEqual(parsed_lrc[0][0] or 0.0, 12.5, places=2)
+        self.assertEqual(parsed_lrc[0][1], "Quiet morning")
+        self.assertAlmostEqual(parsed_lrc[1][0] or 0.0, 100.25, places=2)
+        self.assertEqual(parsed_lrc[1][1], "I remember his hands")
+
+        parsed_plain = parse_lrc_lyrics("First plain line\nSecond plain line\n")
+        self.assertEqual(parsed_plain, [(None, "First plain line"), (None, "Second plain line")])
+
+        css_full = theme_mod.build_css("#c8d47e")
+        for selector in (
+            "row.expander > box > list > row.header",
+            ".bar-popup-divider",
+            "button.bar-popup-transport-main",
+            ".bar-popup-lyric-active",
+        ):
+            self.assertIn(selector, css_full)
+        self.assertEqual(css_full.count("{"), css_full.count("}"))
+
+        widgets_src = (REPO_ROOT / "lib" / "pee" / "ui" / "widgets.py").read_text(encoding="utf-8")
+        self.assertGreaterEqual(widgets_src.count('btn.add_css_class("flat")'), 3)
+
+        # 7. Popup system readers work safely in headless environments
         self.assertIn("percent", read_battery_info())
         self.assertIn("ram_pct", read_memory_info())
         self.assertIn("available", read_gpu_info())

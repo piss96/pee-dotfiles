@@ -702,7 +702,8 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
             "status-icons": {
                 "paused": "",
             },
-            "on-click": "playerctl play-pause",
+            "on-click": "pee-bar-popup media",
+            "on-click-right": "playerctl play-pause",
             "on-scroll-up": "playerctl next",
             "on-scroll-down": "playerctl previous",
         },
@@ -710,6 +711,7 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
             "exec": "pee-cava",
             "format": "{}",
             "tooltip": False,
+            "on-click": "pee-bar-popup media",
             "restart-interval": 5,
         },
         "custom/nightlight": {

@@ -56,6 +56,7 @@ def make_segmented_control(
 
     for key, label in options:
         btn = Gtk.ToggleButton(label=label)
+        btn.add_css_class("flat")
         btn.add_css_class("pee-seg-btn-compact" if compact else "pee-seg-btn")
         if first_btn is None:
             first_btn = btn
@@ -106,6 +107,7 @@ def make_page_tabs(
         stack.add_named(child_widget, tab_id)
 
         btn = Gtk.ToggleButton()
+        btn.add_css_class("flat")
         btn.add_css_class("pee-tab-btn")
         inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         if icon_name:
@@ -210,6 +212,7 @@ def make_position_grid(
 
     for pos_id, short_label, col, row in positions:
         btn = Gtk.ToggleButton(label=short_label)
+        btn.add_css_class("flat")
         btn.add_css_class("pee-pos-tile")
         btn.set_hexpand(True)
         if first_btn is None:

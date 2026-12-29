@@ -1,17 +1,21 @@
-"""Compact, Matugen-synced GTK4 layer-shell popup GUIs for Waybar modules.
+"""Frosted Matugen-synced GTK4 layer-shell popup GUIs for all Waybar modules.
 
 Supported panels (`pee-bar-popup <panel>`):
-  - wifi          : Wi-Fi toggle, active network, scan, 1-click connect & inline password prompt
-  - bluetooth     : Bluetooth power toggle, device scan, paired/discovered connect & battery %
-  - sound         : PipeWire/WirePlumber master output/mic sliders, device switchers & app streams
-  - battery       : Battery status, cpupower profile switcher & Lock/Sleep/Restart/Shutdown actions
-  - sysmon        : Shared live CPU / GPU / RAM / ZRAM & top-process monitor (CPU, GPU & RAM clicks)
-  - notifications : Right-side notification center with Off / DND / Sleep / Disable mode strip
+  - media         : Spinning vinyl album art, radial visualizer, wavy seekbar, synced Lyrics & Equalizer
+  - wifi          : Wi-Fi toggle, active IP/signal chips, scan, 1-click connect & inline password input
+  - bluetooth     : Bluetooth power toggle, 6s scan, paired/discovered connect & battery % chips
+  - sound         : PipeWire/WirePlumber output/mic sliders + tabbed Output/Input Devices & App Volumes
+  - battery       : Radial Cairo battery ring, cpupower profile switcher & Lock/Sleep/Restart/Shutdown
+  - sysmon        : Shared live CPU / GPU / RAM radial ring gauges, telemetry chips & Top Processes
+  - notifications : Right-side frosted drawer with Off / DND / Sleep / Disable strip & alert filters
 """
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
+import math
 import os
 import re
 import shutil
@@ -19,17 +23,29 @@ import signal
 import subprocess
 import threading
 import time
+import urllib.parse
+import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-from ..paths import BAR_POPUP_PID_FILE, ensure_dirs
+from ..paths import BAR_POPUP_PID_FILE, PEE_CACHE_DIR, ensure_dirs
 from ..perf_manager import get_cpu_governor_info
 from ..settings import load_settings, save_settings
 
-VALID_PANELS = ("wifi", "bluetooth", "sound", "battery", "sysmon", "notifications")
+VALID_PANELS = ("media", "wifi", "bluetooth", "sound", "battery", "sysmon", "notifications")
+
+_EQ_PRESETS: dict[str, list[int]] = {
+    "Flat": [50, 50, 50, 50, 50, 50, 50],
+    "Bass": [82, 74, 62, 50, 48, 52, 56],
+    "Vocal": [40, 46, 62, 76, 74, 62, 48],
+    "Electronic": [78, 68, 48, 54, 66, 74, 78],
+    "Acoustic": [58, 54, 52, 58, 64, 62, 54],
+    "Night": [36, 44, 54, 58, 52, 42, 34],
+}
+_EQ_BANDS = ("60Hz", "170", "310", "600", "1k", "3k", "12k")
 
 
-# ── Lightweight System Readers (no external heavy daemons required) ──────────
+# ── Pure Helpers & Lightweight System Readers ────────────────────────────────
 
 
 def _cmd_out(cmd: list[str], timeout: float = 3.0) -> str:
@@ -37,6 +53,186 @@ def _cmd_out(cmd: list[str], timeout: float = 3.0) -> str:
         return subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL, timeout=timeout)
     except Exception:
         return ""
+
+
+def _fmt_mmss(seconds: float) -> str:
+    sec = max(0, int(round(seconds)))
+    return f"{sec // 60:02d}:{sec % 60:02d}"
+
+
+def parse_lrc_lyrics(text: str) -> list[tuple[float | None, str]]:
+    """Parse LRC timestamped lyrics or plain-text lyrics into [(time_sec_or_None, line)]."""
+    lines: list[tuple[float | None, str]] = []
+    ts_re = re.compile(r"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]")
+    for raw in text.splitlines():
+        raw_s = raw.strip()
+        if not raw_s:
+            continue
+        matches = list(ts_re.finditer(raw_s))
+        if matches:
+            lyric = ts_re.sub("", raw_s).strip()
+            if not lyric:
+                lyric = "♪"
+            for m in matches:
+                mm = int(m.group(1))
+                ss = int(m.group(2))
+                frac = m.group(3) or "0"
+                ms = int(frac.ljust(3, "0")[:3]) / 1000.0
+                lines.append((mm * 60.0 + ss + ms, lyric))
+        elif not re.match(r"^\[[a-zA-Z]+:.*\]$", raw_s):
+            lines.append((None, raw_s))
+    if any(t is not None for t, _ in lines):
+        lines.sort(key=lambda item: item[0] if item[0] is not None else 1e9)
+    return lines
+
+
+def fetch_synced_lyrics(title: str, artist: str, duration: float = 0.0) -> list[tuple[float | None, str]]:
+    """Fetch synced LRC lyrics via free LRCLIB API with disk caching."""
+    clean_t = title.strip()
+    clean_a = artist.strip()
+    if not clean_t or clean_t.lower() in ("nothing playing", "no media"):
+        return []
+
+    cache_dir = PEE_CACHE_DIR / "lyrics"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(f"{clean_t.lower()}::{clean_a.lower()}".encode("utf-8")).hexdigest()[:16]
+    cache_file = cache_dir / f"{key}.json"
+    if cache_file.is_file():
+        try:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            txt = cached.get("syncedLyrics") or cached.get("plainLyrics") or ""
+            if txt:
+                return parse_lrc_lyrics(str(txt))
+        except Exception:
+            pass
+
+    try:
+        params: dict[str, str] = {"track_name": clean_t}
+        if clean_a:
+            params["artist_name"] = clean_a
+        if duration > 5:
+            params["duration"] = str(int(round(duration)))
+        url = "https://lrclib.net/api/get?" + urllib.parse.urlencode(params)
+        req = urllib.request.Request(url, headers={"User-Agent": "pee-dotfiles/1.0"})
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if isinstance(data, dict):
+            cache_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            txt = data.get("syncedLyrics") or data.get("plainLyrics") or ""
+            if txt:
+                return parse_lrc_lyrics(str(txt))
+    except Exception:
+        pass
+    return []
+
+
+def read_media_state(player: str | None = None) -> dict[str, Any]:
+    """Read active MPRIS player metadata, playback status, position, and output sink label."""
+    state: dict[str, Any] = {
+        "available": False,
+        "players": [],
+        "player": "",
+        "player_label": "No Player",
+        "status": "Stopped",
+        "title": "Nothing Playing",
+        "artist": "Start music or video to control playback",
+        "album": "",
+        "art_url": "",
+        "position": 0.0,
+        "length": 0.0,
+        "volume": 1.0,
+        "output_label": "Speaker",
+    }
+
+    # Resolve friendly active audio output name (e.g. Speaker / Headphones / Bluetooth)
+    if shutil.which("pactl"):
+        def_sink = _cmd_out(["pactl", "get-default-sink"], timeout=1.5).strip()
+        try:
+            sinks = json.loads(_cmd_out(["pactl", "-f", "json", "list", "sinks"], timeout=1.5) or "[]")
+            for s in sinks:
+                if s.get("name") == def_sink:
+                    desc = str(s.get("description") or "Speaker")
+                    low = desc.lower()
+                    if "headphone" in low or "headset" in low or "buds" in low or "airpods" in low:
+                        state["output_label"] = "Headphones"
+                    elif "hdmi" in low or "displayport" in low:
+                        state["output_label"] = "HDMI"
+                    elif "speaker" in low or "built-in" in low or "analog" in low:
+                        state["output_label"] = "Speaker"
+                    else:
+                        state["output_label"] = desc.split()[0][:14]
+                    break
+        except Exception:
+            pass
+
+    if not shutil.which("playerctl"):
+        return state
+
+    players = [p.strip() for p in _cmd_out(["playerctl", "-l"], timeout=1.5).splitlines() if p.strip()]
+    state["players"] = players
+    if not players:
+        return state
+
+    chosen = player if (player and player in players) else players[0]
+    state["available"] = True
+    state["player"] = chosen
+    nice_name = chosen.split(".")[0].replace("-", " ").replace("_", " ").strip()
+    if nice_name.lower() == "firefox":
+        nice_name = "Mozilla firefox"
+    elif nice_name.lower() == "chromium":
+        nice_name = "Chromium"
+    else:
+        nice_name = nice_name.title() if nice_name else "Media"
+    state["player_label"] = nice_name
+
+    fmt = "{{status}}\t{{title}}\t{{artist}}\t{{album}}\t{{mpris:artUrl}}\t{{mpris:length}}\t{{position}}\t{{volume}}"
+    raw = _cmd_out(["playerctl", "-p", chosen, "metadata", "--format", fmt], timeout=1.5).strip()
+    if raw:
+        parts = raw.split("\t")
+        while len(parts) < 8:
+            parts.append("")
+        state["status"] = parts[0] or "Stopped"
+        state["title"] = parts[1] or "Unknown Track"
+        state["artist"] = parts[2] or "Unknown Artist"
+        state["album"] = parts[3]
+        state["art_url"] = parts[4]
+        try:
+            state["length"] = max(0.0, int(parts[5]) / 1_000_000.0) if parts[5].isdigit() else 0.0
+        except Exception:
+            state["length"] = 0.0
+        try:
+            state["position"] = max(0.0, int(parts[6]) / 1_000_000.0) if parts[6].isdigit() else float(parts[6] or 0.0)
+        except Exception:
+            state["position"] = 0.0
+        try:
+            state["volume"] = max(0.0, min(1.0, float(parts[7]))) if parts[7] else 1.0
+        except Exception:
+            state["volume"] = 1.0
+    return state
+
+
+def resolve_art_file(art_url: str) -> Path | None:
+    """Resolve file:// or cache https:// album artwork locally."""
+    if not art_url:
+        return None
+    if art_url.startswith("file://"):
+        p = Path(urllib.parse.unquote(art_url[7:]))
+        return p if p.is_file() else None
+    if art_url.startswith(("http://", "https://")):
+        art_dir = PEE_CACHE_DIR / "album-art"
+        art_dir.mkdir(parents=True, exist_ok=True)
+        dst = art_dir / f"{hashlib.sha256(art_url.encode('utf-8')).hexdigest()[:16]}.img"
+        if dst.is_file() and dst.stat().st_size > 128:
+            return dst
+        try:
+            req = urllib.request.Request(art_url, headers={"User-Agent": "pee-dotfiles/1.0"})
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                dst.write_bytes(resp.read())
+            return dst if dst.stat().st_size > 128 else None
+        except Exception:
+            return None
+    p = Path(art_url)
+    return p if p.is_file() else None
 
 
 def read_battery_info() -> dict[str, Any]:
@@ -146,7 +342,7 @@ def read_memory_info() -> dict[str, float]:
             k, v = line.split(":", 1)
             toks = v.strip().split()
             if toks and toks[0].isdigit():
-                info[k] = int(toks[0])  # KiB
+                info[k] = int(toks[0])
     except Exception:
         pass
     mem_total = info.get("MemTotal", 1) / (1024 * 1024)
@@ -183,7 +379,7 @@ def read_gpu_info() -> dict[str, Any]:
                     "available": True,
                     "percent": int(float(parts[0])),
                     "temp": float(parts[1]) if parts[1].replace(".", "").isdigit() else None,
-                    "detail": f"{parts[2]} / {parts[3]} MiB VRAM",
+                    "detail": f"{parts[2]} / {parts[3]} MiB",
                     "name": parts[4],
                 }
 
@@ -195,11 +391,11 @@ def read_gpu_info() -> dict[str, Any]:
                 dev = busy.parent
                 vram_u = dev / "mem_info_vram_used"
                 vram_t = dev / "mem_info_vram_total"
-                detail = f"DRM {dev.parent.name}"
+                detail = f"{dev.parent.name}"
                 if vram_u.is_file() and vram_t.is_file():
                     u_mb = int(vram_u.read_text().strip()) // (1024 * 1024)
                     t_mb = max(1, int(vram_t.read_text().strip()) // (1024 * 1024))
-                    detail = f"{u_mb} / {t_mb} MiB VRAM"
+                    detail = f"{u_mb}/{t_mb} MiB"
                 return {"available": True, "percent": max(0, min(100, pct)), "temp": None, "detail": detail, "name": "AMD GPU"}
             except Exception:
                 continue
@@ -218,16 +414,16 @@ def read_gpu_info() -> dict[str, Any]:
                         "available": True,
                         "percent": pct,
                         "temp": None,
-                        "detail": f"{c} / {mx} MHz",
-                        "name": f"Intel Graphics ({card.name})",
+                        "detail": f"{c}/{mx} MHz",
+                        "name": f"Intel ({card.name})",
                     }
                 except Exception:
                     continue
 
-    return {"available": False, "percent": 0, "temp": None, "detail": "No GPU sensor detected", "name": "GPU"}
+    return {"available": False, "percent": 0, "temp": None, "detail": "No sensor", "name": "GPU"}
 
 
-def read_top_processes(limit: int = 6) -> list[dict[str, str]]:
+def read_top_processes(limit: int = 5) -> list[dict[str, str]]:
     out = _cmd_out(["ps", "-eo", "pid,comm,pcpu,pmem", "--sort=-pcpu", "--no-headers"], timeout=2.0)
     rows: list[dict[str, str]] = []
     for line in out.splitlines():
@@ -276,7 +472,6 @@ def scan_wifi_networks(rescan: bool = False) -> dict[str, Any]:
     if enabled:
         out = _cmd_out(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"], timeout=4.0)
         for line in out.splitlines():
-            # Unescape nmcli colon escapes carefully
             parts = re.split(r"(?<!\\):", line)
             if len(parts) < 4:
                 continue
@@ -325,15 +520,7 @@ def scan_bluetooth_devices() -> dict[str, Any]:
         paired = "Paired: yes" in info
         bat_m = re.search(r"Battery Percentage:.*?\((\d+)\)", info)
         battery = int(bat_m.group(1)) if bat_m else None
-        devices.append(
-            {
-                "mac": mac,
-                "name": name,
-                "connected": connected,
-                "paired": paired,
-                "battery": battery,
-            }
-        )
+        devices.append({"mac": mac, "name": name, "connected": connected, "paired": paired, "battery": battery})
     devices.sort(key=lambda d: (not d["connected"], not d["paired"], d["name"].lower()))
     return {"available": True, "powered": powered, "devices": devices}
 
@@ -415,10 +602,12 @@ def _toggle_existing_popup(requested_panel: str) -> bool:
         raw = BAR_POPUP_PID_FILE.read_text(encoding="utf-8").strip()
         pid_s, prev_panel = (raw.split(":", 1) + [""])[:2]
         pid = int(pid_s)
-        os.kill(pid, 0)  # check alive
+        if pid == os.getpid():
+            BAR_POPUP_PID_FILE.unlink(missing_ok=True)
+            return False
+        os.kill(pid, 0)
         os.kill(pid, signal.SIGTERM)
         BAR_POPUP_PID_FILE.unlink(missing_ok=True)
-        # Brief wait so Wayland layer surface unmaps cleanly before replacement opens
         for _ in range(15):
             try:
                 os.kill(pid, 0)
@@ -431,24 +620,33 @@ def _toggle_existing_popup(requested_panel: str) -> bool:
         return False
 
 
+def _hex_to_rgb_f(hex_color: str) -> tuple[float, float, float]:
+    h = str(hex_color or "#89b4fa").strip().lstrip("#")
+    if len(h) != 6:
+        h = "89b4fa"
+    try:
+        return int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0
+    except ValueError:
+        return 0.54, 0.71, 0.98
+
+
 def launch_bar_popup(panel: str) -> int:
-    """Launch a Matugen-synced Waybar popup panel (`wifi`, `bluetooth`, `sound`, `battery`, `sysmon`, `notifications`)."""
+    """Launch a frosted Matugen-synced Waybar popup (`media`, `wifi`, `bluetooth`, `sound`, `battery`, `sysmon`, `notifications`)."""
     if panel not in VALID_PANELS:
         panel = "sysmon"
 
-    # Clicking the same Waybar module while open toggles it off immediately
     if _toggle_existing_popup(panel):
         return 0
 
     from .layer_shell import is_layer_shell_available, load_layer_shell, spawn_detached
-    from .theme import apply_css, resolve_theme_accent
+    from .theme import apply_css, load_matugen_palette, resolve_theme_accent
 
     Gtk4LayerShell = load_layer_shell()
 
     import gi  # type: ignore
 
     gi.require_version("Gtk", "4.0")
-    from gi.repository import Gdk, GLib, Gtk  # type: ignore
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk  # type: ignore
 
     settings = load_settings()
 
@@ -465,6 +663,90 @@ def launch_bar_popup(panel: str) -> int:
                 BAR_POPUP_PID_FILE.unlink(missing_ok=True)
         except OSError:
             pass
+
+    def _make_divider() -> Gtk.Box:
+        d = Gtk.Box()
+        d.add_css_class("bar-popup-divider")
+        d.set_hexpand(True)
+        return d
+
+    def _make_chip(text: str, icon_name: str = "") -> Gtk.Box:
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        box.add_css_class("bar-popup-chip")
+        if icon_name:
+            ic = Gtk.Image.new_from_icon_name(icon_name)
+            ic.set_pixel_size(12)
+            box.append(ic)
+        lbl = Gtk.Label(label=text)
+        lbl.set_ellipsize(3)
+        box.append(lbl)
+        return box
+
+    def _make_ring_gauge(
+        size: int,
+        color_rgb: tuple[float, float, float],
+        state_ref: dict[str, Any],
+        label_title: str,
+    ) -> Gtk.DrawingArea:
+        """Crisp Cairo circular radial ring gauge with glowing accent arc & centered value."""
+        da = Gtk.DrawingArea()
+        da.set_content_width(size)
+        da.set_content_height(size)
+        da.set_halign(Gtk.Align.CENTER)
+        da.set_valign(Gtk.Align.CENTER)
+
+        def _draw(_area: Gtk.DrawingArea, cr: Any, w: int, h: int) -> None:
+            cx, cy = w / 2.0, h / 2.0
+            radius = min(w, h) * 0.40
+            lw = max(5.0, size * 0.075)
+            frac = max(0.0, min(1.0, float(state_ref.get("fraction", 0.0))))
+            val_txt = str(state_ref.get("text", "--"))
+            r, g, b = color_rgb
+
+            # Subtle dark inner disc
+            cr.arc(cx, cy, radius - lw * 0.3, 0, math.tau)
+            cr.set_source_rgba(0, 0, 0, 0.34)
+            cr.fill()
+
+            # Track ring
+            cr.set_line_width(lw)
+            cr.set_line_cap(1)  # CAIRO_LINE_CAP_ROUND
+            cr.arc(cx, cy, radius, 0, math.tau)
+            cr.set_source_rgba(1, 1, 1, 0.11)
+            cr.stroke()
+
+            # Soft outer glow + active accent arc
+            if frac > 0.005:
+                start_a = -math.pi / 2.0
+                end_a = start_a + math.tau * frac
+                cr.set_line_width(lw + 4.0)
+                cr.arc(cx, cy, radius, start_a, end_a)
+                cr.set_source_rgba(r, g, b, 0.22)
+                cr.stroke()
+
+                cr.set_line_width(lw)
+                cr.arc(cx, cy, radius, start_a, end_a)
+                cr.set_source_rgba(r, g, b, 0.98)
+                cr.stroke()
+
+            # Centered monospace value
+            cr.select_font_face("JetBrainsMono Nerd Font", 0, 1)
+            cr.set_font_size(size * 0.195)
+            ext = cr.text_extents(val_txt)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.96)
+            cr.move_to(cx - ext.width / 2.0 - ext.x_bearing, cy + (ext.height * 0.15))
+            cr.show_text(val_txt)
+
+            # Small caption underneath
+            cr.select_font_face("JetBrainsMono Nerd Font", 0, 0)
+            cr.set_font_size(size * 0.115)
+            ext2 = cr.text_extents(label_title)
+            cr.set_source_rgba(r, g, b, 0.88)
+            cr.move_to(cx - ext2.width / 2.0 - ext2.x_bearing, cy + size * 0.21)
+            cr.show_text(label_title)
+
+        da.set_draw_func(_draw)
+        return da
 
     class BarPopupApp(Gtk.Application):
         def __init__(self) -> None:
@@ -488,6 +770,10 @@ def launch_bar_popup(panel: str) -> int:
 
             _record_pid()
             accent = resolve_theme_accent(settings)
+            palette = load_matugen_palette()
+            acc_rgb = _hex_to_rgb_f(accent)
+            sec_rgb = _hex_to_rgb_f(palette.get("secondary", "#a6e3a1"))
+            ter_rgb = _hex_to_rgb_f(palette.get("tertiary", "#cba6f7"))
             wb_pos = str(settings.get("waybar", {}).get("position", "top"))
 
             win = Gtk.ApplicationWindow(application=self, title=f"pee-bar-popup-{panel}")
@@ -496,7 +782,7 @@ def launch_bar_popup(panel: str) -> int:
             apply_css(win.get_display(), accent)
 
             is_notif_drawer = panel == "notifications"
-            card_w = 340 if is_notif_drawer else (360 if panel == "sysmon" else 332)
+            card_w = 456 if panel == "media" else (344 if is_notif_drawer else (376 if panel == "sysmon" else 348))
 
             use_ls = is_layer_shell_available(Gtk4LayerShell)
             if use_ls and Gtk4LayerShell is not None:
@@ -513,7 +799,7 @@ def launch_bar_popup(panel: str) -> int:
                     Gtk4LayerShell.set_anchor(win, edge, True)
                 Gtk4LayerShell.set_exclusive_zone(win, -1)
             else:
-                win.set_default_size(card_w + 20, 440 if is_notif_drawer else 380)
+                win.set_default_size(card_w + 24, 460 if panel in ("media", "notifications") else 400)
 
             backdrop = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             backdrop.add_css_class("bar-popup-backdrop")
@@ -524,7 +810,6 @@ def launch_bar_popup(panel: str) -> int:
             card.add_css_class("bar-popup-card")
             card.set_size_request(card_w, -1)
 
-            # Anchor neatly to right side (for notifications drawer) or top-right / bar edge
             if is_notif_drawer:
                 card.set_halign(Gtk.Align.END)
                 card.set_valign(Gtk.Align.FILL)
@@ -532,6 +817,13 @@ def launch_bar_popup(panel: str) -> int:
                 card.set_margin_top(34 if wb_pos == "top" else 10)
                 card.set_margin_bottom(34 if wb_pos == "bottom" else 10)
                 card.set_margin_end(38 if wb_pos == "right" else 8)
+            elif panel == "media":
+                card.set_halign(Gtk.Align.CENTER if wb_pos in ("top", "bottom") else (Gtk.Align.START if wb_pos == "left" else Gtk.Align.END))
+                card.set_valign(Gtk.Align.END if wb_pos == "bottom" else Gtk.Align.START)
+                card.set_margin_top(34 if wb_pos == "top" else 10)
+                card.set_margin_bottom(34 if wb_pos == "bottom" else 10)
+                card.set_margin_start(40 if wb_pos == "left" else 10)
+                card.set_margin_end(40 if wb_pos == "right" else 10)
             else:
                 card.set_halign(Gtk.Align.START if wb_pos == "left" else Gtk.Align.END)
                 card.set_valign(Gtk.Align.END if wb_pos == "bottom" else Gtk.Align.START)
@@ -544,7 +836,6 @@ def launch_bar_popup(panel: str) -> int:
                 self._cleanup()
                 win.close()
 
-            # Click outside card closes popup immediately
             click_ctrl = Gtk.GestureClick()
 
             def on_backdrop_click(_g: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
@@ -561,23 +852,23 @@ def launch_bar_popup(panel: str) -> int:
             click_ctrl.connect("pressed", on_backdrop_click)
             backdrop.add_controller(click_ctrl)
 
-            # Escape closes popup immediately
             key_ctrl = Gtk.EventControllerKey()
             key_ctrl.connect("key-pressed", lambda _c, kv, _kc, _st: (close_popup(), True)[1] if kv == Gdk.KEY_Escape else False)
             win.add_controller(key_ctrl)
             win.connect("close-request", lambda *_: (self._cleanup(), False)[1])
 
-            # Build requested panel body
-            if panel == "wifi":
+            if panel == "media":
+                self._build_media(card, win, acc_rgb)
+            elif panel == "wifi":
                 self._build_wifi(card, close_popup, spawn_detached)
             elif panel == "bluetooth":
                 self._build_bluetooth(card, close_popup, spawn_detached)
             elif panel == "sound":
                 self._build_sound(card, close_popup, spawn_detached)
             elif panel == "battery":
-                self._build_battery(card, close_popup, spawn_detached)
+                self._build_battery(card, acc_rgb, close_popup, spawn_detached)
             elif panel == "sysmon":
-                self._build_sysmon(card, close_popup)
+                self._build_sysmon(card, acc_rgb, sec_rgb, ter_rgb)
             elif panel == "notifications":
                 self._build_notifications(card, close_popup, spawn_detached)
 
@@ -585,22 +876,17 @@ def launch_bar_popup(panel: str) -> int:
             win.set_child(backdrop)
             win.present()
 
-        def _make_header(
-            self,
-            icon_name: str,
-            title: str,
-            subtitle: str = "",
-        ) -> tuple[Gtk.Box, Gtk.Label]:
-            hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        def _make_header(self, icon_name: str, title: str, subtitle: str = "") -> tuple[Gtk.Box, Gtk.Label]:
+            hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
             ico_box = Gtk.CenterBox()
-            ico_box.set_size_request(28, 28)
+            ico_box.set_size_request(30, 30)
             ico_box.add_css_class("pee-icon-badge-accent")
             ico = Gtk.Image.new_from_icon_name(icon_name)
             ico.set_pixel_size(15)
             ico_box.set_center_widget(ico)
             hdr.append(ico_box)
 
-            tcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            tcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
             tcol.set_hexpand(True)
             tcol.set_valign(Gtk.Align.CENTER)
             tlbl = Gtk.Label(label=title, xalign=0)
@@ -613,16 +899,583 @@ def launch_bar_popup(panel: str) -> int:
             hdr.append(tcol)
             return hdr, slbl
 
+        # ── 0. Vinyl Media Player Popup (Spinning Art + Visualizer + Wavy Seek + Lyrics/EQ)
+        def _build_media(self, card: Gtk.Box, win: Gtk.Window, acc_rgb: tuple[float, float, float]) -> None:
+            mstate: dict[str, Any] = dict(read_media_state())
+            art_surface: list[Any] = [None]
+            loaded_art_url = [""]
+            loaded_lyric_key = [""]
+            lyrics_data: list[tuple[float | None, str]] = []
+            spin_angle = [0.0]
+            wave_phase = [0.0]
+            active_player = [mstate.get("player") or None]
+            r, g, b = acc_rgb
+
+            # ── Hero Row: Spinning Vinyl + Radial Spectrum (left) | Track Info + Wavy Seek + Transport (right)
+            hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+            hero.set_valign(Gtk.Align.CENTER)
+
+            vinyl_da = Gtk.DrawingArea()
+            vinyl_da.set_content_width(136)
+            vinyl_da.set_content_height(136)
+            vinyl_da.set_halign(Gtk.Align.CENTER)
+            vinyl_da.set_valign(Gtk.Align.CENTER)
+
+            def _load_art_pixbuf(path: Path) -> None:
+                try:
+                    import cairo  # type: ignore
+
+                    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), 160, 160, True)
+                    ok, buf = pb.save_to_bufferv("png", [], [])
+                    if ok and buf:
+                        art_surface[0] = cairo.ImageSurface.create_from_png(io.BytesIO(buf))
+                        vinyl_da.queue_draw()
+                except Exception:
+                    pass
+
+            def _draw_vinyl(_area: Gtk.DrawingArea, cr: Any, w: int, h: int) -> None:
+                cx, cy = w / 2.0, h / 2.0
+                disc_r = min(w, h) * 0.39
+                playing = mstate.get("status") == "Playing"
+                ph = wave_phase[0]
+
+                # Radial audio visualizer bars around the vinyl perimeter
+                n_bars = 44
+                for i in range(n_bars):
+                    ang = (i / n_bars) * math.tau - math.pi / 2.0
+                    if playing:
+                        amp = 0.35 + 0.65 * abs(math.sin(ph * 1.9 + i * 0.62) * math.cos(ph * 0.9 - i * 0.27))
+                    else:
+                        amp = 0.14
+                    bar_len = 2.0 + amp * 9.5
+                    x1 = cx + math.cos(ang) * (disc_r + 2.5)
+                    y1 = cy + math.sin(ang) * (disc_r + 2.5)
+                    x2 = cx + math.cos(ang) * (disc_r + 2.5 + bar_len)
+                    y2 = cy + math.sin(ang) * (disc_r + 2.5 + bar_len)
+                    cr.set_line_width(2.2)
+                    cr.set_line_cap(1)
+                    cr.set_source_rgba(r, g, b, 0.32 + 0.58 * amp)
+                    cr.move_to(x1, y1)
+                    cr.line_to(x2, y2)
+                    cr.stroke()
+
+                # Soft glow halo behind vinyl
+                cr.arc(cx, cy, disc_r + 2.0, 0, math.tau)
+                cr.set_source_rgba(r, g, b, 0.16 if playing else 0.08)
+                cr.fill()
+
+                # Spinning clipped disc (album art or minimalist obsidian vinyl)
+                cr.save()
+                cr.arc(cx, cy, disc_r, 0, math.tau)
+                cr.clip()
+                cr.translate(cx, cy)
+                cr.rotate(spin_angle[0])
+
+                surf = art_surface[0]
+                if surf is not None:
+                    sw, sh = surf.get_width(), surf.get_height()
+                    scale = (disc_r * 2.0) / max(1, min(sw, sh))
+                    cr.save()
+                    cr.scale(scale, scale)
+                    cr.set_source_surface(surf, -sw / 2.0, -sh / 2.0)
+                    cr.paint()
+                    cr.restore()
+                else:
+                    cr.set_source_rgba(0.11, 0.12, 0.15, 1.0)
+                    cr.paint()
+                    cr.arc(0, 0, disc_r * 0.44, 0, math.tau)
+                    cr.set_source_rgba(r, g, b, 0.85)
+                    cr.fill()
+
+                # Subtle concentric vinyl grooves
+                for gr in (0.52, 0.66, 0.78, 0.90):
+                    cr.arc(0, 0, disc_r * gr, 0, math.tau)
+                    cr.set_line_width(0.8)
+                    cr.set_source_rgba(1, 1, 1, 0.10)
+                    cr.stroke()
+                cr.restore()
+
+                # Crisp outer vinyl rim
+                cr.arc(cx, cy, disc_r, 0, math.tau)
+                cr.set_line_width(1.2)
+                cr.set_source_rgba(1, 1, 1, 0.22)
+                cr.stroke()
+
+                # Center vinyl spindle ring & hole (just like reference)
+                cr.arc(cx, cy, disc_r * 0.23, 0, math.tau)
+                cr.set_source_rgba(0.08, 0.09, 0.10, 0.96)
+                cr.fill()
+                cr.arc(cx, cy, disc_r * 0.18, 0, math.tau)
+                cr.set_line_width(1.1)
+                cr.set_source_rgba(1, 1, 1, 0.20)
+                cr.stroke()
+                cr.arc(cx, cy, disc_r * 0.075, 0, math.tau)
+                cr.set_source_rgba(0.24, 0.25, 0.28, 0.95)
+                cr.fill()
+
+            vinyl_da.set_draw_func(_draw_vinyl)
+            hero.append(vinyl_da)
+
+            # Right column: Title, Artist, Chips, Wavy Seekbar, Timestamps, Transport Controls
+            rcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            rcol.set_hexpand(True)
+            rcol.set_valign(Gtk.Align.CENTER)
+
+            title_lbl = Gtk.Label(label=mstate["title"], xalign=0)
+            title_lbl.add_css_class("bar-popup-title")
+            title_lbl.set_ellipsize(3)
+            artist_lbl = Gtk.Label(label=f"By {mstate['artist']}" if mstate["available"] else mstate["artist"], xalign=0)
+            artist_lbl.add_css_class("bar-popup-sub")
+            artist_lbl.set_ellipsize(3)
+            rcol.append(title_lbl)
+            rcol.append(artist_lbl)
+
+            chips_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            sink_chip = _make_chip(mstate["output_label"], "audio-speakers-symbolic")
+            player_btn = Gtk.Button()
+            player_btn.add_css_class("flat")
+            player_btn.add_css_class("bar-popup-chip-btn")
+            player_lbl = Gtk.Label(label=f"Via {mstate['player_label']}")
+            player_btn.set_child(player_lbl)
+            player_btn.set_tooltip_text("Click to switch active media player")
+            chips_row.append(sink_chip)
+            chips_row.append(player_btn)
+            rcol.append(chips_row)
+
+            # Custom wavy Cairo seekbar (clickable!)
+            seek_da = Gtk.DrawingArea()
+            seek_da.set_content_height(24)
+            seek_da.set_hexpand(True)
+
+            def _draw_seek(_area: Gtk.DrawingArea, cr: Any, w: int, h: int) -> None:
+                pad = 8.0
+                usable = max(10.0, w - pad * 2.0)
+                cy = h / 2.0
+                length = float(mstate.get("length", 0.0))
+                pos = float(mstate.get("position", 0.0))
+                frac = max(0.0, min(1.0, (pos / length) if length > 0.5 else 0.0))
+                kx = pad + usable * frac
+                playing = mstate.get("status") == "Playing"
+
+                # Unplayed straight bar
+                cr.set_line_width(4.5)
+                cr.set_line_cap(1)
+                cr.set_source_rgba(r, g, b, 0.26)
+                cr.move_to(kx, cy)
+                cr.line_to(pad + usable, cy)
+                cr.stroke()
+
+                # Played smooth wavy bar in Matugen primary
+                cr.set_line_width(4.5)
+                cr.set_line_cap(1)
+                cr.set_source_rgba(r, g, b, 0.92)
+                steps = max(2, int((kx - pad) / 3.0))
+                amp = 2.6 if playing else 1.2
+                for idx in range(steps + 1):
+                    px = pad + (kx - pad) * (idx / steps)
+                    py = cy + math.sin(px * 0.095 - wave_phase[0] * 1.8) * amp * min(1.0, (kx - px) / 14.0)
+                    if idx == 0:
+                        cr.move_to(px, py)
+                    else:
+                        cr.line_to(px, py)
+                cr.stroke()
+
+                # Glowing knob
+                cr.arc(kx, cy, 8.5, 0, math.tau)
+                cr.set_source_rgba(r, g, b, 0.25)
+                cr.fill()
+                cr.arc(kx, cy, 5.5, 0, math.tau)
+                cr.set_source_rgba(r, g, b, 1.0)
+                cr.fill()
+
+            seek_da.set_draw_func(_draw_seek)
+
+            def _seek_at_x(x: float) -> None:
+                w = max(20.0, float(seek_da.get_width()))
+                frac = max(0.0, min(1.0, (x - 8.0) / max(10.0, w - 16.0)))
+                length = float(mstate.get("length", 0.0))
+                if length > 0.5 and active_player[0] and shutil.which("playerctl"):
+                    target_sec = length * frac
+                    mstate["position"] = target_sec
+                    subprocess.Popen(
+                        ["playerctl", "-p", active_player[0], "position", f"{target_sec:.2f}"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    seek_da.queue_draw()
+
+            seek_click = Gtk.GestureClick()
+            seek_click.connect("pressed", lambda _g, _n, x, _y: _seek_at_x(x))
+            seek_da.add_controller(seek_click)
+            rcol.append(seek_da)
+
+            time_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            pos_lbl = Gtk.Label(label=_fmt_mmss(mstate["position"]), xalign=0)
+            pos_lbl.add_css_class("bar-popup-mono")
+            pos_lbl.set_hexpand(True)
+            len_lbl = Gtk.Label(label=_fmt_mmss(mstate["length"]), xalign=1)
+            len_lbl.add_css_class("bar-popup-mono")
+            time_row.append(pos_lbl)
+            time_row.append(len_lbl)
+            rcol.append(time_row)
+
+            # Transport controls row (Previous | Play/Pause | Next)
+            ctrl_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            ctrl_row.set_halign(Gtk.Align.CENTER)
+            prev_btn = Gtk.Button(icon_name="media-skip-backward-symbolic", tooltip_text="Previous")
+            prev_btn.add_css_class("flat")
+            prev_btn.add_css_class("bar-popup-transport-btn")
+            play_btn = Gtk.Button(
+                icon_name="media-playback-pause-symbolic" if mstate["status"] == "Playing" else "media-playback-start-symbolic",
+                tooltip_text="Play / Pause",
+            )
+            play_btn.add_css_class("flat")
+            play_btn.add_css_class("bar-popup-transport-main")
+            next_btn = Gtk.Button(icon_name="media-skip-forward-symbolic", tooltip_text="Next")
+            next_btn.add_css_class("flat")
+            next_btn.add_css_class("bar-popup-transport-btn")
+
+            def _pctl(cmd: str) -> None:
+                if not shutil.which("playerctl"):
+                    return
+                args = ["playerctl"]
+                if active_player[0]:
+                    args.extend(["-p", active_player[0]])
+                args.append(cmd)
+                subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                GLib.timeout_add(160, lambda: (poll_media(), False)[1])
+
+            prev_btn.connect("clicked", lambda *_: _pctl("previous"))
+            play_btn.connect("clicked", lambda *_: _pctl("play-pause"))
+            next_btn.connect("clicked", lambda *_: _pctl("next"))
+            ctrl_row.append(prev_btn)
+            ctrl_row.append(play_btn)
+            ctrl_row.append(next_btn)
+            rcol.append(ctrl_row)
+
+            hero.append(rcol)
+            card.append(hero)
+            card.append(_make_divider())
+
+            # ── Bottom Tab Strip: [Equalizer | Lyrics] + [Select a local file]
+            tab_bar_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            tab_group = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+            tab_group.add_css_class("bar-popup-tab-group")
+
+            eq_tab = Gtk.ToggleButton(label="Equalizer")
+            eq_tab.add_css_class("flat")
+            eq_tab.add_css_class("bar-popup-tab-btn")
+            lyr_tab = Gtk.ToggleButton(label="Lyrics")
+            lyr_tab.add_css_class("flat")
+            lyr_tab.add_css_class("bar-popup-tab-btn")
+            lyr_tab.set_group(eq_tab)
+            lyr_tab.set_active(True)
+            tab_group.append(eq_tab)
+            tab_group.append(lyr_tab)
+            tab_bar_row.append(tab_group)
+
+            spacer_h = Gtk.Box()
+            spacer_h.set_hexpand(True)
+            tab_bar_row.append(spacer_h)
+
+            file_btn = Gtk.Button()
+            file_btn.add_css_class("flat")
+            file_btn.add_css_class("bar-popup-chip-btn")
+            fb_in = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            fb_ico = Gtk.Image.new_from_icon_name("document-open-symbolic")
+            fb_ico.set_pixel_size(13)
+            fb_in.append(fb_ico)
+            fb_in.append(Gtk.Label(label="Select a local file"))
+            file_btn.set_child(fb_in)
+            tab_bar_row.append(file_btn)
+            card.append(tab_bar_row)
+
+            # Stack switching between Lyrics & Equalizer
+            sub_stack = Gtk.Stack()
+            sub_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+            sub_stack.set_transition_duration(140)
+
+            # ── Lyrics Tab View ───────────────────────────────────────────────
+            lyr_scroll = Gtk.ScrolledWindow()
+            lyr_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            lyr_scroll.set_min_content_height(172)
+            lyr_scroll.set_max_content_height(210)
+            lyr_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            lyr_box.set_margin_top(4)
+            lyr_box.set_margin_bottom(8)
+            lyr_scroll.set_child(lyr_box)
+            lyric_widgets: list[tuple[float | None, Gtk.Label]] = []
+            last_active_idx = [-2]
+
+            def render_lyrics(entries: list[tuple[float | None, str]], empty_msg: str = "") -> None:
+                lyric_widgets.clear()
+                last_active_idx[0] = -2
+                while (c := lyr_box.get_first_child()) is not None:
+                    lyr_box.remove(c)
+                if not entries:
+                    ph = Gtk.Label(
+                        label=empty_msg or "Play a track to auto-load synced lyrics,\nor click 'Select a local file' to open a .lrc file.",
+                        xalign=0,
+                    )
+                    ph.add_css_class("bar-popup-sub")
+                    ph.set_wrap(True)
+                    ph.set_margin_top(18)
+                    lyr_box.append(ph)
+                    return
+
+                for ts, line_txt in entries:
+                    row_btn = Gtk.Button()
+                    row_btn.add_css_class("flat")
+                    row_btn.add_css_class("bar-popup-lyric-row")
+                    lbl = Gtk.Label(label=line_txt, xalign=0)
+                    lbl.set_wrap(True)
+                    lbl.add_css_class("bar-popup-lyric-near")
+                    row_btn.set_child(lbl)
+                    if ts is not None:
+                        row_btn.connect(
+                            "clicked",
+                            lambda _b, sec=ts: subprocess.Popen(
+                                ["playerctl", "-p", active_player[0], "position", f"{sec:.2f}"],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                            )
+                            if (active_player[0] and shutil.which("playerctl"))
+                            else None,
+                        )
+                    lyr_box.append(row_btn)
+                    lyric_widgets.append((ts, lbl))
+                update_active_lyric()
+
+            def update_active_lyric() -> None:
+                if not lyric_widgets:
+                    return
+                pos = float(mstate.get("position", 0.0))
+                active_idx = -1
+                for i, (ts, _lbl) in enumerate(lyric_widgets):
+                    if ts is not None and ts <= pos + 0.35:
+                        active_idx = i
+                if active_idx == last_active_idx[0]:
+                    return
+                last_active_idx[0] = active_idx
+                for i, (_ts, lbl) in enumerate(lyric_widgets):
+                    for cls in ("bar-popup-lyric-active", "bar-popup-lyric-near", "bar-popup-lyric-far"):
+                        lbl.remove_css_class(cls)
+                    if active_idx < 0:
+                        lbl.add_css_class("bar-popup-lyric-near")
+                    elif i == active_idx:
+                        lbl.add_css_class("bar-popup-lyric-active")
+                    elif abs(i - active_idx) <= 2:
+                        lbl.add_css_class("bar-popup-lyric-near")
+                    else:
+                        lbl.add_css_class("bar-popup-lyric-far")
+
+                if active_idx >= 0:
+                    adj = lyr_scroll.get_vadjustment()
+                    frac = active_idx / max(1, len(lyric_widgets) - 1)
+                    target = max(0.0, frac * max(0.0, adj.get_upper() - adj.get_page_size()))
+                    adj.set_value(target)
+
+            # ── Equalizer Tab View ────────────────────────────────────────────
+            eq_root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            eq_root.set_margin_top(4)
+            preset_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            preset_row.set_halign(Gtk.Align.CENTER)
+            eq_sliders: list[Gtk.Scale] = []
+
+            def apply_eq_preset(vals: list[int]) -> None:
+                for sc, v in zip(eq_sliders, vals):
+                    sc.set_value(v)
+
+            first_p: Gtk.ToggleButton | None = None
+            for pname, pvals in _EQ_PRESETS.items():
+                pb = Gtk.ToggleButton(label=pname)
+                pb.add_css_class("flat")
+                pb.add_css_class("bar-popup-tab-btn")
+                if first_p is None:
+                    first_p = pb
+                    pb.set_active(True)
+                else:
+                    pb.set_group(first_p)
+                pb.connect("toggled", lambda tb, v=pvals: apply_eq_preset(v) if tb.get_active() else None)
+                preset_row.append(pb)
+            eq_root.append(preset_row)
+
+            bands_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            bands_box.set_homogeneous(True)
+            bands_box.set_margin_top(4)
+            for bname, init_v in zip(_EQ_BANDS, _EQ_PRESETS["Flat"]):
+                bcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                sc = Gtk.Scale.new_with_range(Gtk.Orientation.VERTICAL, 0, 100, 2)
+                sc.set_inverted(True)
+                sc.set_draw_value(False)
+                sc.set_size_request(-1, 96)
+                sc.add_css_class("bar-popup-scale")
+                sc.set_value(init_v)
+                bl = Gtk.Label(label=bname)
+                bl.add_css_class("bar-popup-mono")
+                bcol.append(sc)
+                bcol.append(bl)
+                bands_box.append(bcol)
+                eq_sliders.append(sc)
+            eq_root.append(bands_box)
+
+            # Player volume row inside EQ tab
+            pvol_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            pvol_row.append(Gtk.Image.new_from_icon_name("audio-volume-high-symbolic"))
+            pvol_lbl = Gtk.Label(label="Player Volume", xalign=0)
+            pvol_lbl.add_css_class("bar-popup-sub")
+            pvol_sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 2)
+            pvol_sc.set_draw_value(False)
+            pvol_sc.set_hexpand(True)
+            pvol_sc.add_css_class("bar-popup-scale")
+            pvol_sc.set_value(int(round(float(mstate.get("volume", 1.0)) * 100)))
+            pvol_sc.connect(
+                "value-changed",
+                lambda s: subprocess.Popen(
+                    ["playerctl", "-p", active_player[0], "volume", f"{s.get_value() / 100.0:.2f}"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                if (active_player[0] and shutil.which("playerctl"))
+                else None,
+            )
+            pvol_row.append(pvol_lbl)
+            pvol_row.append(pvol_sc)
+            eq_root.append(pvol_row)
+
+            sub_stack.add_named(eq_root, "eq")
+            sub_stack.add_named(lyr_scroll, "lyrics")
+            sub_stack.set_visible_child_name("lyrics")
+            eq_tab.connect("toggled", lambda tb: sub_stack.set_visible_child_name("eq") if tb.get_active() else None)
+            lyr_tab.connect("toggled", lambda tb: sub_stack.set_visible_child_name("lyrics") if tb.get_active() else None)
+            card.append(sub_stack)
+
+            # Select a local .lrc / .txt lyrics file (or local audio file)
+            def _pick_local_file(*_a: Any) -> None:
+                dlg = Gtk.FileDialog(title="Select Lyrics (.lrc/.txt) or Audio File")
+                flt = Gtk.FileFilter()
+                flt.set_name("Lyrics & Audio (*.lrc, *.txt, *.mp3, *.flac, *.ogg)")
+                for pat in ("*.lrc", "*.txt", "*.mp3", "*.flac", "*.ogg", "*.wav", "*.m4a"):
+                    flt.add_pattern(pat)
+                store = Gio.ListStore.new(Gtk.FileFilter)
+                store.append(flt)
+                dlg.set_filters(store)
+
+                def _done(d: Gtk.FileDialog, res: Any) -> None:
+                    try:
+                        f = d.open_finish(res)
+                        if not f or not f.get_path():
+                            return
+                        p = Path(f.get_path())
+                        if p.suffix.lower() in (".lrc", ".txt"):
+                            entries = parse_lrc_lyrics(p.read_text(encoding="utf-8", errors="ignore"))
+                            lyrics_data[:] = entries
+                            render_lyrics(entries, f"Loaded empty file: {p.name}")
+                            lyr_tab.set_active(True)
+                        else:
+                            subprocess.Popen(["xdg-open", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    except Exception:
+                        pass
+
+                dlg.open(win, None, _done)
+
+            file_btn.connect("clicked", _pick_local_file)
+
+            def _cycle_player(*_a: Any) -> None:
+                pls = mstate.get("players") or []
+                if len(pls) > 1:
+                    cur = active_player[0]
+                    nxt = pls[(pls.index(cur) + 1) % len(pls)] if cur in pls else pls[0]
+                    active_player[0] = nxt
+                    poll_media()
+
+            player_btn.connect("clicked", _cycle_player)
+
+            def poll_media() -> bool:
+                fresh = dict(read_media_state(active_player[0]))
+                mstate.clear()
+                mstate.update(fresh)
+                active_player[0] = mstate.get("player") or None
+
+                title_lbl.set_label(mstate["title"])
+                artist_lbl.set_label(f"By {mstate['artist']}" if mstate["available"] else mstate["artist"])
+                player_lbl.set_label(f"Via {mstate['player_label']}")
+                play_btn.set_icon_name("media-playback-pause-symbolic" if mstate["status"] == "Playing" else "media-playback-start-symbolic")
+                pos_lbl.set_label(_fmt_mmss(mstate["position"]))
+                len_lbl.set_label(_fmt_mmss(mstate["length"]))
+
+                # Load album artwork asynchronously when track art changes
+                aurl = str(mstate.get("art_url") or "")
+                if aurl != loaded_art_url[0]:
+                    loaded_art_url[0] = aurl
+                    if not aurl:
+                        art_surface[0] = None
+                        vinyl_da.queue_draw()
+                    else:
+                        def _art_worker(u: str = aurl) -> None:
+                            ap = resolve_art_file(u)
+                            if ap:
+                                GLib.idle_add(lambda: (_load_art_pixbuf(ap), False)[1])
+                        threading.Thread(target=_art_worker, daemon=True).start()
+
+                # Fetch synced lyrics automatically when track changes
+                lkey = f"{mstate['title']}::{mstate['artist']}"
+                if mstate["available"] and lkey != loaded_lyric_key[0]:
+                    loaded_lyric_key[0] = lkey
+                    render_lyrics([], "Fetching synced lyrics...")
+
+                    def _lyr_worker(t: str = mstate["title"], a: str = mstate["artist"], dur: float = mstate["length"]) -> None:
+                        found = fetch_synced_lyrics(t, a, dur)
+                        GLib.idle_add(
+                            lambda: (
+                                lyrics_data.__setitem__(slice(None), found),
+                                render_lyrics(found, f"No synced lyrics found for {t}.\nClick 'Select a local file' to load a .lrc file."),
+                                False,
+                            )[2]
+                        )
+
+                    threading.Thread(target=_lyr_worker, daemon=True).start()
+                elif not mstate["available"] and not lyrics_data:
+                    render_lyrics([])
+
+                update_active_lyric()
+                seek_da.queue_draw()
+                return True
+
+            def anim_tick() -> bool:
+                if mstate.get("status") == "Playing":
+                    spin_angle[0] = (spin_angle[0] + 0.032) % math.tau
+                    wave_phase[0] = (wave_phase[0] + 0.14) % (math.tau * 4.0)
+                    mstate["position"] = min(
+                        float(mstate.get("length", 0.0)) or 99999.0,
+                        float(mstate.get("position", 0.0)) + 0.05,
+                    )
+                    pos_lbl.set_label(_fmt_mmss(mstate["position"]))
+                    update_active_lyric()
+                    vinyl_da.queue_draw()
+                    seek_da.queue_draw()
+                return True
+
+            poll_media()
+            self.timers.append(GLib.timeout_add(50, anim_tick))
+            self.timers.append(GLib.timeout_add(1200, poll_media))
+
         # ── 1. Wi-Fi Popup ────────────────────────────────────────────────────
         def _build_wifi(self, card: Gtk.Box, close_popup: Any, spawn_detached: Any) -> None:
             hdr, sub_lbl = self._make_header("network-wireless-symbolic", "Wi-Fi", "Scanning networks...")
             scan_btn = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Rescan networks")
+            scan_btn.add_css_class("flat")
             scan_btn.add_css_class("bar-popup-icon-btn")
             wifi_sw = Gtk.Switch()
             wifi_sw.set_valign(Gtk.Align.CENTER)
             hdr.append(scan_btn)
             hdr.append(wifi_sw)
             card.append(hdr)
+
+            chips_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            chips_bar.set_visible(False)
+            card.append(chips_bar)
+            card.append(_make_divider())
 
             status_lbl = Gtk.Label(label="", xalign=0)
             status_lbl.add_css_class("bar-popup-sub")
@@ -631,15 +1484,14 @@ def launch_bar_popup(panel: str) -> int:
 
             scroll = Gtk.ScrolledWindow()
             scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-            scroll.set_min_content_height(210)
-            scroll.set_max_content_height(280)
+            scroll.set_min_content_height(200)
+            scroll.set_max_content_height(270)
             net_list = Gtk.ListBox()
             net_list.set_selection_mode(Gtk.SelectionMode.NONE)
             net_list.add_css_class("bar-popup-list")
             scroll.set_child(net_list)
             card.append(scroll)
 
-            # Inline password bar (shown only when connecting to a new secured SSID)
             pw_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             pw_box.set_visible(False)
             pw_entry = Gtk.PasswordEntry()
@@ -647,7 +1499,8 @@ def launch_bar_popup(panel: str) -> int:
             pw_entry.set_property("placeholder-text", "Wi-Fi password...")
             pw_entry.add_css_class("bar-popup-entry")
             pw_go = Gtk.Button(label="Connect")
-            pw_go.add_css_class("bar-popup-icon-btn")
+            pw_go.add_css_class("flat")
+            pw_go.add_css_class("bar-popup-chip-btn")
             pw_box.append(pw_entry)
             pw_box.append(pw_go)
             card.append(pw_box)
@@ -680,9 +1533,12 @@ def launch_bar_popup(panel: str) -> int:
             def render_wifi(data: dict[str, Any]) -> None:
                 while (c := net_list.get_first_child()) is not None:
                     net_list.remove(c)
+                while (c := chips_bar.get_first_child()) is not None:
+                    chips_bar.remove(c)
                 if not data["available"]:
                     sub_lbl.set_label("NetworkManager (nmcli) not installed")
                     sub_lbl.set_visible(True)
+                    chips_bar.set_visible(False)
                     return
 
                 syncing_sw[0] = True
@@ -691,12 +1547,17 @@ def launch_bar_popup(panel: str) -> int:
 
                 act = data.get("active")
                 if not data["enabled"]:
-                    sub_lbl.set_label("Wi-Fi is turned off")
+                    sub_lbl.set_label("Radio turned off")
+                    chips_bar.set_visible(False)
                 elif act:
-                    ip_part = f" • {data['ip']}" if data.get("ip") else ""
-                    sub_lbl.set_label(f"{act['ssid']} ({act['signal']}%){ip_part}")
+                    sub_lbl.set_label("Connected")
+                    chips_bar.append(_make_chip(f"{act['ssid']} ({act['signal']}%)", "network-wireless-signal-excellent-symbolic"))
+                    if data.get("ip"):
+                        chips_bar.append(_make_chip(str(data["ip"])))
+                    chips_bar.set_visible(True)
                 else:
                     sub_lbl.set_label("Not connected")
+                    chips_bar.set_visible(False)
                 sub_lbl.set_visible(True)
 
                 for net in data.get("networks", [])[:18]:
@@ -722,7 +1583,8 @@ def launch_bar_popup(panel: str) -> int:
                         rbox.append(lock)
 
                     btn = Gtk.Button(label="Disconnect" if net["active"] else "Connect")
-                    btn.add_css_class("bar-popup-icon-btn")
+                    btn.add_css_class("flat")
+                    btn.add_css_class("bar-popup-chip-btn")
 
                     def _on_net_click(_b: Gtk.Button, item: dict[str, Any] = net) -> None:
                         if item["active"]:
@@ -776,24 +1638,25 @@ def launch_bar_popup(panel: str) -> int:
             scan_btn.connect("clicked", lambda *_: refresh(True))
             refresh(False)
 
-            footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            card.append(_make_divider())
             adv_btn = Gtk.Button(label="Advanced Network Editor")
-            adv_btn.set_hexpand(True)
+            adv_btn.add_css_class("flat")
             adv_btn.add_css_class("bar-popup-action-tile")
             adv_btn.connect("clicked", lambda *_: (close_popup(), spawn_detached(["nm-connection-editor"] if shutil.which("nm-connection-editor") else ["pee-terminal", "-e", "nmtui"])))
-            footer.append(adv_btn)
-            card.append(footer)
+            card.append(adv_btn)
 
         # ── 2. Bluetooth Popup ────────────────────────────────────────────────
         def _build_bluetooth(self, card: Gtk.Box, close_popup: Any, spawn_detached: Any) -> None:
             hdr, sub_lbl = self._make_header("bluetooth-active-symbolic", "Bluetooth", "Loading devices...")
             scan_btn = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Scan for Bluetooth devices (6s)")
+            scan_btn.add_css_class("flat")
             scan_btn.add_css_class("bar-popup-icon-btn")
             bt_sw = Gtk.Switch()
             bt_sw.set_valign(Gtk.Align.CENTER)
             hdr.append(scan_btn)
             hdr.append(bt_sw)
             card.append(hdr)
+            card.append(_make_divider())
 
             status_lbl = Gtk.Label(label="", xalign=0)
             status_lbl.add_css_class("bar-popup-sub")
@@ -803,7 +1666,7 @@ def launch_bar_popup(panel: str) -> int:
             scroll = Gtk.ScrolledWindow()
             scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             scroll.set_min_content_height(200)
-            scroll.set_max_content_height(280)
+            scroll.set_max_content_height(270)
             dev_list = Gtk.ListBox()
             dev_list.set_selection_mode(Gtk.SelectionMode.NONE)
             dev_list.add_css_class("bar-popup-list")
@@ -857,15 +1720,17 @@ def launch_bar_popup(panel: str) -> int:
                     nlbl.set_ellipsize(3)
                     col.append(nlbl)
                     meta = "Connected" if dev["connected"] else ("Paired" if dev["paired"] else "Discovered")
-                    if dev["battery"] is not None:
-                        meta += f" • {dev['battery']}%"
                     mlbl = Gtk.Label(label=meta, xalign=0)
                     mlbl.add_css_class("bar-popup-sub")
                     col.append(mlbl)
                     rbox.append(col)
 
+                    if dev["battery"] is not None:
+                        rbox.append(_make_chip(f"{dev['battery']}%"))
+
                     btn = Gtk.Button(label="Disconnect" if dev["connected"] else ("Connect" if dev["paired"] else "Pair"))
-                    btn.add_css_class("bar-popup-icon-btn")
+                    btn.add_css_class("flat")
+                    btn.add_css_class("bar-popup-chip-btn")
 
                     def _on_dev_click(_b: Gtk.Button, item: dict[str, Any] = dev) -> None:
                         mac = item["mac"]
@@ -921,75 +1786,126 @@ def launch_bar_popup(panel: str) -> int:
             scan_btn.connect("clicked", lambda *_: refresh(True))
             refresh(False)
 
+            card.append(_make_divider())
             adv_btn = Gtk.Button(label="Open Bluetooth Manager")
+            adv_btn.add_css_class("flat")
             adv_btn.add_css_class("bar-popup-action-tile")
             adv_btn.connect("clicked", lambda *_: (close_popup(), spawn_detached(["blueman-manager"] if shutil.which("blueman-manager") else ["pee-terminal", "-e", "bluetoothctl"])))
             card.append(adv_btn)
 
-        # ── 3. Sound / Audio Popup ────────────────────────────────────────────
+        # ── 3. Sound / Audio Popup (Sliders + Tabbed Devices / Apps) ──────────
         def _build_sound(self, card: Gtk.Box, close_popup: Any, spawn_detached: Any) -> None:
             data = read_audio_state()
             hdr, _ = self._make_header("audio-volume-high-symbolic", "Sound & Audio", "PipeWire / WirePlumber")
             card.append(hdr)
 
-            # Output volume card
-            out_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            out_sec.add_css_class("bar-popup-section")
-            out_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            out_mute = Gtk.Button(icon_name="audio-volume-muted-symbolic" if data["out_muted"] else "audio-volume-high-symbolic")
-            out_mute.add_css_class("bar-popup-icon-btn")
-            out_lbl = Gtk.Label(label="Output Volume", xalign=0)
-            out_lbl.set_hexpand(True)
-            out_val = Gtk.Label(label="Muted" if data["out_muted"] else f"{data['out_vol']}%")
-            out_val.add_css_class("pee-value-pill")
-            out_top.append(out_mute)
-            out_top.append(out_lbl)
-            out_top.append(out_val)
-            out_sec.append(out_top)
-
-            out_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
-            out_scale.set_draw_value(False)
-            out_scale.add_css_class("bar-popup-scale")
-            out_scale.set_value(min(100, data["out_vol"]))
-            out_sec.append(out_scale)
-
+            # Master Output + Mic sliders
+            sliders_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            sliders_box.add_css_class("bar-popup-section")
             muted_state = [bool(data["out_muted"]), bool(data["in_muted"])]
 
-            def on_out_vol(sc: Gtk.Scale) -> None:
-                pct = int(round(sc.get_value()))
-                out_val.set_label(f"{pct}%")
-                if shutil.which("wpctl"):
-                    subprocess.Popen(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{pct}%"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            def _make_vol_block(
+                label: str,
+                val: int,
+                muted: bool,
+                ico_on: str,
+                ico_off: str,
+                idx: int,
+                target: str,
+            ) -> Gtk.Box:
+                blk = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                mbtn = Gtk.Button(icon_name=ico_off if muted else ico_on)
+                mbtn.add_css_class("flat")
+                mbtn.add_css_class("bar-popup-icon-btn")
+                lbl = Gtk.Label(label=label, xalign=0)
+                lbl.set_hexpand(True)
+                vlbl = Gtk.Label(label="Muted" if muted else f"{val}%")
+                vlbl.add_css_class("bar-popup-chip")
+                top.append(mbtn)
+                top.append(lbl)
+                top.append(vlbl)
+                blk.append(top)
 
-            def on_out_mute(*_a: Any) -> None:
-                muted_state[0] = not muted_state[0]
-                out_mute.set_icon_name("audio-volume-muted-symbolic" if muted_state[0] else "audio-volume-high-symbolic")
-                out_val.set_label("Muted" if muted_state[0] else f"{int(round(out_scale.get_value()))}%")
-                if shutil.which("wpctl"):
-                    subprocess.Popen(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+                sc.set_draw_value(False)
+                sc.add_css_class("bar-popup-scale")
+                sc.set_value(min(100, val))
+                blk.append(sc)
 
-            out_scale.connect("value-changed", on_out_vol)
-            out_mute.connect("clicked", on_out_mute)
-            card.append(out_sec)
+                def _on_v(s: Gtk.Scale) -> None:
+                    pct = int(round(s.get_value()))
+                    vlbl.set_label(f"{pct}%")
+                    if shutil.which("wpctl"):
+                        subprocess.Popen(["wpctl", "set-volume", "-l", "1.0", target, f"{pct}%"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-            # Output device selector
+                def _on_m(*_a: Any) -> None:
+                    muted_state[idx] = not muted_state[idx]
+                    mbtn.set_icon_name(ico_off if muted_state[idx] else ico_on)
+                    vlbl.set_label("Muted" if muted_state[idx] else f"{int(round(sc.get_value()))}%")
+                    if shutil.which("wpctl"):
+                        subprocess.Popen(["wpctl", "set-mute", target, "toggle"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+                sc.connect("value-changed", _on_v)
+                mbtn.connect("clicked", _on_m)
+                return blk
+
+            sliders_box.append(
+                _make_vol_block("Output Volume", data["out_vol"], data["out_muted"], "audio-volume-high-symbolic", "audio-volume-muted-symbolic", 0, "@DEFAULT_AUDIO_SINK@")
+            )
+            sliders_box.append(_make_divider())
+            sliders_box.append(
+                _make_vol_block("Microphone", data["in_vol"], data["in_muted"], "audio-input-microphone-symbolic", "microphone-sensitivity-muted-symbolic", 1, "@DEFAULT_AUDIO_SOURCE@")
+            )
+            card.append(sliders_box)
+            card.append(_make_divider())
+
+            # Tab strip matching Media Player: [Devices | Apps] + [Mixer]
+            trow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            tgrp = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+            tgrp.add_css_class("bar-popup-tab-group")
+            dev_tab = Gtk.ToggleButton(label="Devices")
+            dev_tab.add_css_class("flat")
+            dev_tab.add_css_class("bar-popup-tab-btn")
+            dev_tab.set_active(True)
+            app_tab = Gtk.ToggleButton(label=f"Apps ({len(data['streams'])})")
+            app_tab.add_css_class("flat")
+            app_tab.add_css_class("bar-popup-tab-btn")
+            app_tab.set_group(dev_tab)
+            tgrp.append(dev_tab)
+            tgrp.append(app_tab)
+            trow.append(tgrp)
+
+            sp = Gtk.Box()
+            sp.set_hexpand(True)
+            trow.append(sp)
+
+            mix_btn = Gtk.Button(label="Mixer")
+            mix_btn.add_css_class("flat")
+            mix_btn.add_css_class("bar-popup-chip-btn")
+            mix_btn.connect("clicked", lambda *_: (close_popup(), spawn_detached(["pwvucontrol"] if shutil.which("pwvucontrol") else ["pavucontrol"])))
+            trow.append(mix_btn)
+            card.append(trow)
+
+            st = Gtk.Stack()
+            st.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+            st.set_transition_duration(130)
+
+            # Devices tab
+            dev_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+            sink_btns: list[tuple[str, Gtk.Button]] = []
             if data["sinks"]:
-                dev_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-                dev_sec.add_css_class("bar-popup-section")
-                dlbl = Gtk.Label(label="Output Device", xalign=0)
-                dlbl.add_css_class("bar-popup-sub")
-                dev_sec.append(dlbl)
-                sink_btns: list[tuple[str, Gtk.Button]] = []
                 for s in data["sinks"][:5]:
                     b = Gtk.Button()
+                    b.add_css_class("flat")
                     b.add_css_class("bar-popup-action-tile")
                     if s["active"]:
                         b.add_css_class("bar-popup-item-active")
-                    b_lbl = Gtk.Label(label=s["label"], xalign=0)
-                    b_lbl.set_ellipsize(3)
-                    b.set_child(b_lbl)
+                    bl = Gtk.Label(label=s["label"], xalign=0)
+                    bl.set_ellipsize(3)
+                    b.set_child(bl)
 
-                    def _pick_sink(_btn: Gtk.Button, sname: str = s["name"]) -> None:
+                    def _pick(_btn: Gtk.Button, sname: str = s["name"]) -> None:
                         if shutil.which("pactl"):
                             subprocess.Popen(["pactl", "set-default-sink", sname], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                         for nm, ob in sink_btns:
@@ -998,69 +1914,30 @@ def launch_bar_popup(panel: str) -> int:
                             else:
                                 ob.remove_css_class("bar-popup-item-active")
 
-                    b.connect("clicked", _pick_sink)
+                    b.connect("clicked", _pick)
                     sink_btns.append((s["name"], b))
-                    dev_sec.append(b)
-                card.append(dev_sec)
+                    dev_box.append(b)
+            else:
+                el = Gtk.Label(label="Default system audio device active", xalign=0)
+                el.add_css_class("bar-popup-sub")
+                dev_box.append(el)
 
-            # Microphone volume card
-            in_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            in_sec.add_css_class("bar-popup-section")
-            in_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            in_mute = Gtk.Button(icon_name="microphone-sensitivity-muted-symbolic" if data["in_muted"] else "audio-input-microphone-symbolic")
-            in_mute.add_css_class("bar-popup-icon-btn")
-            in_lbl = Gtk.Label(label="Microphone", xalign=0)
-            in_lbl.set_hexpand(True)
-            in_val = Gtk.Label(label="Muted" if data["in_muted"] else f"{data['in_vol']}%")
-            in_val.add_css_class("pee-value-pill")
-            in_top.append(in_mute)
-            in_top.append(in_lbl)
-            in_top.append(in_val)
-            in_sec.append(in_top)
-
-            in_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
-            in_scale.set_draw_value(False)
-            in_scale.add_css_class("bar-popup-scale")
-            in_scale.set_value(min(100, data["in_vol"]))
-            in_sec.append(in_scale)
-
-            def on_in_vol(sc: Gtk.Scale) -> None:
-                pct = int(round(sc.get_value()))
-                in_val.set_label(f"{pct}%")
-                if shutil.which("wpctl"):
-                    subprocess.Popen(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SOURCE@", f"{pct}%"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-            def on_in_mute(*_a: Any) -> None:
-                muted_state[1] = not muted_state[1]
-                in_mute.set_icon_name("microphone-sensitivity-muted-symbolic" if muted_state[1] else "audio-input-microphone-symbolic")
-                in_val.set_label("Muted" if muted_state[1] else f"{int(round(in_scale.get_value()))}%")
-                if shutil.which("wpctl"):
-                    subprocess.Popen(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-            in_scale.connect("value-changed", on_in_vol)
-            in_mute.connect("clicked", on_in_mute)
-            card.append(in_sec)
-
-            # Active App Streams (if any playing)
+            # Apps tab
+            app_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             if data["streams"]:
-                app_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-                app_sec.add_css_class("bar-popup-section")
-                albl = Gtk.Label(label="App Volumes", xalign=0)
-                albl.add_css_class("bar-popup-sub")
-                app_sec.append(albl)
-                for st in data["streams"][:4]:
-                    arow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-                    nm = Gtk.Label(label=st["name"], xalign=0)
-                    nm.set_size_request(96, -1)
+                for st_item in data["streams"][:5]:
+                    arow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    nm = Gtk.Label(label=st_item["name"], xalign=0)
+                    nm.set_size_request(100, -1)
                     nm.set_ellipsize(3)
                     sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 2)
                     sc.set_draw_value(False)
                     sc.set_hexpand(True)
                     sc.add_css_class("bar-popup-scale")
-                    sc.set_value(st["volume"])
+                    sc.set_value(st_item["volume"])
                     sc.connect(
                         "value-changed",
-                        lambda s, idx=st["index"]: subprocess.Popen(
+                        lambda s, idx=st_item["index"]: subprocess.Popen(
                             ["pactl", "set-sink-input-volume", idx, f"{int(round(s.get_value()))}%"],
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL,
@@ -1070,64 +1947,81 @@ def launch_bar_popup(panel: str) -> int:
                     )
                     arow.append(nm)
                     arow.append(sc)
-                    app_sec.append(arow)
-                card.append(app_sec)
+                    app_box.append(arow)
+            else:
+                el2 = Gtk.Label(label="No apps currently playing audio", xalign=0)
+                el2.add_css_class("bar-popup-sub")
+                app_box.append(el2)
 
-            mixer_btn = Gtk.Button(label="Full Audio Mixer")
-            mixer_btn.add_css_class("bar-popup-action-tile")
-            mixer_btn.connect("clicked", lambda *_: (close_popup(), spawn_detached(["pwvucontrol"] if shutil.which("pwvucontrol") else ["pavucontrol"])))
-            card.append(mixer_btn)
+            st.add_named(dev_box, "dev")
+            st.add_named(app_box, "apps")
+            dev_tab.connect("toggled", lambda tb: st.set_visible_child_name("dev") if tb.get_active() else None)
+            app_tab.connect("toggled", lambda tb: st.set_visible_child_name("apps") if tb.get_active() else None)
+            card.append(st)
 
-        # ── 4. Battery & Power Popup (Battery + cpupower + Lock/Sleep/Restart/Shutdown)
-        def _build_battery(self, card: Gtk.Box, close_popup: Any, spawn_detached: Any) -> None:
+        # ── 4. Battery & Power Popup (Radial Ring + cpupower + Lock/Sleep/Restart/Shutdown)
+        def _build_battery(
+            self,
+            card: Gtk.Box,
+            acc_rgb: tuple[float, float, float],
+            close_popup: Any,
+            spawn_detached: Any,
+        ) -> None:
             bat = read_battery_info()
             gov_info = get_cpu_governor_info()
             cur_prof = str(gov_info.get("inferred_profile") or settings.get("home", {}).get("power_profile", "performance"))
 
-            sub = f"{bat['status']}" + (f" • {bat['time_str']}" if bat["time_str"] else "")
+            hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+            hero.set_valign(Gtk.Align.CENTER)
+
+            bat_state = {
+                "fraction": (bat["percent"] / 100.0) if bat["present"] else 1.0,
+                "text": f"{bat['percent']}%" if bat["present"] else "AC",
+            }
+            ring = _make_ring_gauge(94, acc_rgb, bat_state, "BAT" if bat["present"] else "PWR")
+            hero.append(ring)
+
+            rcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+            rcol.set_hexpand(True)
+            rcol.set_valign(Gtk.Align.CENTER)
+            tl = Gtk.Label(label="Battery & Power", xalign=0)
+            tl.add_css_class("bar-popup-title")
+            sl = Gtk.Label(label=bat["status"] + (f" • {bat['time_str']}" if bat["time_str"] else ""), xalign=0)
+            sl.add_css_class("bar-popup-sub")
+            rcol.append(tl)
+            rcol.append(sl)
+
+            chips = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            gov_chip_lbl = Gtk.Label(label=str(gov_info.get("governor", cur_prof)))
+            gov_chip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+            gov_chip.add_css_class("bar-popup-chip")
+            g_ico = Gtk.Image.new_from_icon_name("power-profile-performance-symbolic")
+            g_ico.set_pixel_size(12)
+            gov_chip.append(g_ico)
+            gov_chip.append(gov_chip_lbl)
+            chips.append(gov_chip)
             if bat["watts"] is not None:
-                sub += f" • {bat['watts']:.1f} W"
-            hdr, _ = self._make_header(
-                "battery-good-charging-symbolic" if bat["status"] == "Charging" else "battery-full-symbolic",
-                "Battery & Power",
-                sub,
-            )
-            pct_pill = Gtk.Label(label=f"{bat['percent']}%" if bat["present"] else "AC")
-            pct_pill.add_css_class("bar-popup-pill")
-            pct_pill.set_valign(Gtk.Align.CENTER)
-            hdr.append(pct_pill)
-            card.append(hdr)
+                chips.append(_make_chip(f"{bat['watts']:.1f} W"))
+            rcol.append(chips)
+            hero.append(rcol)
+            card.append(hero)
+            card.append(_make_divider())
 
-            if bat["present"]:
-                bsec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-                bsec.add_css_class("bar-popup-section")
-                pb = Gtk.ProgressBar()
-                pb.add_css_class("pee-meter")
-                pb.set_fraction(bat["percent"] / 100.0)
-                bsec.append(pb)
-                card.append(bsec)
-
-            # Power Profile selector (cpupower)
-            psec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            psec.add_css_class("bar-popup-section")
-            ptop = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            plbl = Gtk.Label(label="Power Profile (cpupower)", xalign=0)
-            plbl.set_hexpand(True)
-            gov_lbl = Gtk.Label(label=str(gov_info.get("governor", cur_prof)))
-            gov_lbl.add_css_class("bar-popup-sub")
-            ptop.append(plbl)
-            ptop.append(gov_lbl)
-            psec.append(ptop)
+            # Power Profile selector (cpupower) using matching pill tab strip
+            p_lbl = Gtk.Label(label="Power Profile (cpupower)", xalign=0)
+            p_lbl.add_css_class("bar-popup-sub")
+            card.append(p_lbl)
 
             seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
-            seg.add_css_class("pee-seg-group")
+            seg.add_css_class("bar-popup-tab-group")
             seg.set_homogeneous(True)
             first_btn: Gtk.ToggleButton | None = None
             init_flag = [True]
 
             for pid, label in (("power-saver", "Saver"), ("balanced", "Balanced"), ("performance", "Performance")):
                 tb = Gtk.ToggleButton(label=label)
-                tb.add_css_class("pee-seg-btn-compact")
+                tb.add_css_class("flat")
+                tb.add_css_class("bar-popup-tab-btn")
                 if first_btn is None:
                     first_btn = tb
                 else:
@@ -1138,11 +2032,11 @@ def launch_bar_popup(panel: str) -> int:
                 def _on_prof(b: Gtk.ToggleButton, target: str = pid) -> None:
                     if init_flag[0] or not b.get_active():
                         return
-                    gov_lbl.set_label(f"Switching to {target}...")
+                    gov_chip_lbl.set_label(target)
                     threading.Thread(
                         target=lambda: (
                             subprocess.run(["pee-perf", "set-profile", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
-                            GLib.idle_add(lambda: (gov_lbl.set_label(str(get_cpu_governor_info().get("governor", target))), False)[1]),
+                            GLib.idle_add(lambda: (gov_chip_lbl.set_label(str(get_cpu_governor_info().get("governor", target))), False)[1]),
                         ),
                         daemon=True,
                     ).start()
@@ -1151,17 +2045,11 @@ def launch_bar_popup(panel: str) -> int:
                 seg.append(tb)
 
             init_flag[0] = False
-            psec.append(seg)
-            card.append(psec)
+            card.append(seg)
+            card.append(_make_divider())
 
-            # Power actions grid: Lock Screen, Sleep, Restart, Shutdown
-            asec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            asec.add_css_class("bar-popup-section")
-            albl = Gtk.Label(label="Power Actions", xalign=0)
-            albl.add_css_class("bar-popup-sub")
-            asec.append(albl)
-
-            grid = Gtk.Grid(column_spacing=6, row_spacing=6)
+            # Power actions 2x2 grid: Lock Screen, Sleep, Restart, Shutdown
+            grid = Gtk.Grid(column_spacing=8, row_spacing=8)
             grid.set_column_homogeneous(True)
             power_actions = [
                 ("Lock Screen", "system-lock-screen-symbolic", ["hyprlock"], False, 0, 0),
@@ -1171,6 +2059,7 @@ def launch_bar_popup(panel: str) -> int:
             ]
             for label, icon, cmd, danger, col, row in power_actions:
                 btn = Gtk.Button()
+                btn.add_css_class("flat")
                 btn.add_css_class("bar-popup-action-tile")
                 if danger:
                     btn.add_css_class("bar-popup-action-danger")
@@ -1183,53 +2072,51 @@ def launch_bar_popup(panel: str) -> int:
                 btn.set_child(inner)
                 btn.connect("clicked", lambda _b, c=cmd: (close_popup(), spawn_detached(c)))
                 grid.attach(btn, col, row, 1, 1)
+            card.append(grid)
 
-            asec.append(grid)
-            card.append(asec)
-
-        # ── 5. Shared System Monitor Popup (CPU + GPU + RAM all open this) ────
-        def _build_sysmon(self, card: Gtk.Box, close_popup: Any) -> None:
-            _ = close_popup
-            hdr, sub_lbl = self._make_header("computer-symbolic", "System Monitor", "CPU • GPU • Memory")
+        # ── 5. Shared System Monitor Popup (3 Radial Gauges: CPU / GPU / RAM) ─
+        def _build_sysmon(
+            self,
+            card: Gtk.Box,
+            acc_rgb: tuple[float, float, float],
+            sec_rgb: tuple[float, float, float],
+            ter_rgb: tuple[float, float, float],
+        ) -> None:
+            hdr, sub_lbl = self._make_header("computer-symbolic", "System Monitor", "Live telemetry")
             card.append(hdr)
 
-            def _make_metric_row(icon: str, title: str) -> tuple[Gtk.Box, Gtk.Label, Gtk.Label, Gtk.ProgressBar]:
-                sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-                sec.add_css_class("bar-popup-section")
-                top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-                top.append(Gtk.Image.new_from_icon_name(icon))
-                tl = Gtk.Label(label=title, xalign=0)
-                tl.set_hexpand(True)
-                vl = Gtk.Label(label="--%")
-                vl.add_css_class("pee-value-pill")
-                top.append(tl)
-                top.append(vl)
-                sec.append(top)
-                pb = Gtk.ProgressBar()
-                pb.add_css_class("pee-meter")
-                sec.append(pb)
-                dl = Gtk.Label(label="", xalign=0)
-                dl.add_css_class("bar-popup-sub")
-                sec.append(dl)
-                return sec, vl, dl, pb
+            # 3 side-by-side radial gauges (CPU, GPU, RAM)
+            gauges_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            gauges_row.set_homogeneous(True)
+            cpu_st: dict[str, Any] = {"fraction": 0.0, "text": "..."}
+            gpu_st: dict[str, Any] = {"fraction": 0.0, "text": "--"}
+            ram_st: dict[str, Any] = {"fraction": 0.0, "text": "--"}
 
-            cpu_sec, cpu_val, cpu_det, cpu_bar = _make_metric_row("power-profile-performance-symbolic", "CPU Usage")
-            gpu_sec, gpu_val, gpu_det, gpu_bar = _make_metric_row("video-display-symbolic", "GPU Usage")
-            ram_sec, ram_val, ram_det, ram_bar = _make_metric_row("drive-harddisk-symbolic", "Memory & ZRAM")
-            card.append(cpu_sec)
-            card.append(gpu_sec)
-            card.append(ram_sec)
+            cpu_da = _make_ring_gauge(90, acc_rgb, cpu_st, "CPU")
+            gpu_da = _make_ring_gauge(90, sec_rgb, gpu_st, "GPU")
+            ram_da = _make_ring_gauge(90, ter_rgb, ram_st, "RAM")
+            gauges_row.append(cpu_da)
+            gauges_row.append(gpu_da)
+            gauges_row.append(ram_da)
+            card.append(gauges_row)
 
-            proc_sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            proc_sec.add_css_class("bar-popup-section")
+            # Compact monospace chips row for clock/temp/RAM/GPU details
+            chips_flow = Gtk.FlowBox()
+            chips_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+            chips_flow.set_max_children_per_line(3)
+            chips_flow.set_column_spacing(6)
+            chips_flow.set_row_spacing(6)
+            card.append(chips_flow)
+            card.append(_make_divider())
+
             plbl = Gtk.Label(label="Top Processes", xalign=0)
             plbl.add_css_class("bar-popup-sub")
-            proc_sec.append(plbl)
+            card.append(plbl)
+
             proc_list = Gtk.ListBox()
             proc_list.set_selection_mode(Gtk.SelectionMode.NONE)
             proc_list.add_css_class("bar-popup-list")
-            proc_sec.append(proc_list)
-            card.append(proc_sec)
+            card.append(proc_list)
 
             prev_cpu = list(read_cpu_stat_sample())
             first_sample = [True]
@@ -1239,40 +2126,38 @@ def launch_bar_popup(panel: str) -> int:
                 raw_dt = total - prev_cpu[1]
                 d_idle = max(0, idle - prev_cpu[0])
                 prev_cpu[0], prev_cpu[1] = idle, total
-                if raw_dt <= 0:
-                    cpu_pct = 0.0
-                else:
-                    cpu_pct = max(0.0, min(100.0, (1.0 - d_idle / raw_dt) * 100.0))
+                cpu_pct = 0.0 if raw_dt <= 0 else max(0.0, min(100.0, (1.0 - d_idle / raw_dt) * 100.0))
                 mhz, temp_c = read_cpu_freq_and_temp()
                 gov = str(get_cpu_governor_info().get("governor", ""))
 
-                cpu_val.set_label("..." if (first_sample[0] and raw_dt <= 0) else f"{cpu_pct:.0f}%")
-                cpu_bar.set_fraction(cpu_pct / 100.0)
+                cpu_st["fraction"] = cpu_pct / 100.0
+                cpu_st["text"] = "..." if (first_sample[0] and raw_dt <= 0) else f"{cpu_pct:.0f}%"
                 first_sample[0] = False
-                cd_parts = []
-                if mhz:
-                    cd_parts.append(f"{mhz} MHz")
-                if temp_c is not None:
-                    cd_parts.append(f"{temp_c:.0f}°C")
-                if gov:
-                    cd_parts.append(gov)
-                cpu_det.set_label(" • ".join(cd_parts) or "Live CPU telemetry")
 
                 gpu = read_gpu_info()
-                gpu_val.set_label(f"{gpu['percent']}%" if gpu["available"] else "--")
-                gpu_bar.set_fraction((gpu["percent"] / 100.0) if gpu["available"] else 0.0)
-                g_det = f"{gpu['name']} • {gpu['detail']}"
-                if gpu.get("temp") is not None:
-                    g_det += f" • {gpu['temp']:.0f}°C"
-                gpu_det.set_label(g_det)
+                gpu_st["fraction"] = (gpu["percent"] / 100.0) if gpu["available"] else 0.0
+                gpu_st["text"] = f"{gpu['percent']}%" if gpu["available"] else "--"
 
                 mem = read_memory_info()
-                ram_val.set_label(f"{mem['ram_pct']:.0f}%")
-                ram_bar.set_fraction(mem["ram_pct"] / 100.0)
-                swap_part = f" • ZRAM/Swap {mem['swap_used']:.1f}/{mem['swap_total']:.1f} GiB" if mem["swap_total"] > 0.01 else ""
-                ram_det.set_label(f"{mem['ram_used']:.1f} / {mem['ram_total']:.1f} GiB{swap_part}")
+                ram_st["fraction"] = mem["ram_pct"] / 100.0
+                ram_st["text"] = f"{mem['ram_pct']:.0f}%"
 
-                sub_lbl.set_label(f"CPU {cpu_pct:.0f}% • GPU {gpu['percent'] if gpu['available'] else '--'}% • RAM {mem['ram_pct']:.0f}%")
+                cpu_da.queue_draw()
+                gpu_da.queue_draw()
+                ram_da.queue_draw()
+
+                sub_lbl.set_label(f"{mem['ram_used']:.1f} / {mem['ram_total']:.1f} GiB RAM" + (f" • {temp_c:.0f}°C" if temp_c else ""))
+
+                while (c := chips_flow.get_first_child()) is not None:
+                    chips_flow.remove(c)
+                if mhz:
+                    chips_flow.append(_make_chip(f"{mhz} MHz"))
+                if gov and gov != "unknown":
+                    chips_flow.append(_make_chip(gov))
+                if gpu["available"]:
+                    chips_flow.append(_make_chip(f"{gpu['name']}: {gpu['detail']}"))
+                if mem["swap_total"] > 0.01:
+                    chips_flow.append(_make_chip(f"ZRAM {mem['swap_used']:.1f}/{mem['swap_total']:.1f}G"))
 
                 while (c := proc_list.get_first_child()) is not None:
                     proc_list.remove(c)
@@ -1282,9 +2167,10 @@ def launch_bar_popup(panel: str) -> int:
                     nm = Gtk.Label(label=pr["name"], xalign=0)
                     nm.set_hexpand(True)
                     nm.set_ellipsize(3)
-                    st = Gtk.Label(label=f"{pr['cpu']}% CPU • {pr['mem']}% RAM")
-                    st.add_css_class("bar-popup-sub")
+                    st_l = Gtk.Label(label=f"{pr['cpu']}% • {pr['mem']}%")
+                    st_l.add_css_class("bar-popup-mono")
                     kbtn = Gtk.Button(icon_name="window-close-symbolic", tooltip_text=f"End {pr['name']} (PID {pr['pid']})")
+                    kbtn.add_css_class("flat")
                     kbtn.add_css_class("bar-popup-icon-btn")
                     kbtn.connect(
                         "clicked",
@@ -1294,17 +2180,26 @@ def launch_bar_popup(panel: str) -> int:
                         ),
                     )
                     hb.append(nm)
-                    hb.append(st)
+                    hb.append(st_l)
                     hb.append(kbtn)
                     r.set_child(hb)
                     proc_list.append(r)
                 return True
 
             refresh_metrics()
-            self.timers.append(GLib.timeout_add(120, lambda: (refresh_metrics(), False)[1]))
+            one_shot_id = [0]
+
+            def _initial_refresh() -> bool:
+                if one_shot_id[0] in self.timers:
+                    self.timers.remove(one_shot_id[0])
+                refresh_metrics()
+                return False
+
+            one_shot_id[0] = GLib.timeout_add(120, _initial_refresh)
+            self.timers.append(one_shot_id[0])
             self.timers.append(GLib.timeout_add(1500, refresh_metrics))
 
-        # ── 6. Right-Side Notification Center Popup (Off / DND / Sleep / Disable)
+        # ── 6. Right-Side Notification Drawer (Off / DND / Sleep / Disable) ───
         def _build_notifications(self, card: Gtk.Box, close_popup: Any, spawn_detached: Any) -> None:
             notif = settings.setdefault("notifications", {})
             alerts = notif.setdefault("alerts", {})
@@ -1319,7 +2214,8 @@ def launch_bar_popup(panel: str) -> int:
                 f"{count_num} unread" if count_num else "All caught up",
             )
             clear_btn = Gtk.Button(label="Clear")
-            clear_btn.add_css_class("bar-popup-icon-btn")
+            clear_btn.add_css_class("flat")
+            clear_btn.add_css_class("bar-popup-chip-btn")
             clear_btn.connect(
                 "clicked",
                 lambda *_: (
@@ -1331,13 +2227,7 @@ def launch_bar_popup(panel: str) -> int:
             )
             hdr.append(clear_btn)
             card.append(hdr)
-
-            # Quiet Mode Strip: Off | DND | Sleep | Disable
-            msec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
-            msec.add_css_class("bar-popup-section")
-            mlbl = Gtk.Label(label="Notification Mode", xalign=0)
-            mlbl.add_css_class("bar-popup-sub")
-            msec.append(mlbl)
+            card.append(_make_divider())
 
             mode_desc = {
                 "off": "Active — all notification banners enabled",
@@ -1345,19 +2235,23 @@ def launch_bar_popup(panel: str) -> int:
                 "sleep": f"Sleep Mode — quiet during {notif.get('sleep_start', '23:00')}–{notif.get('sleep_end', '07:00')}",
                 "disabled": "Disabled — all desktop notifications muted",
             }
+            mlbl = Gtk.Label(label="Mode", xalign=0)
+            mlbl.add_css_class("bar-popup-sub")
+            card.append(mlbl)
+
+            seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+            seg.add_css_class("bar-popup-tab-group")
+            seg.set_homogeneous(True)
             desc_lbl = Gtk.Label(label=mode_desc.get(cur_mode, mode_desc["off"]), xalign=0)
             desc_lbl.add_css_class("bar-popup-sub")
             desc_lbl.set_wrap(True)
 
-            seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
-            seg.add_css_class("pee-seg-group")
-            seg.set_homogeneous(True)
             first_tb: Gtk.ToggleButton | None = None
             init_flag = [True]
-
             for mid, label in (("off", "Off"), ("dnd", "DND"), ("sleep", "Sleep"), ("disabled", "Disable")):
                 tb = Gtk.ToggleButton(label=label)
-                tb.add_css_class("pee-seg-btn-compact")
+                tb.add_css_class("flat")
+                tb.add_css_class("bar-popup-tab-btn")
                 if first_tb is None:
                     first_tb = tb
                 else:
@@ -1383,16 +2277,16 @@ def launch_bar_popup(panel: str) -> int:
                 seg.append(tb)
 
             init_flag[0] = False
-            msec.append(seg)
-            msec.append(desc_lbl)
-            card.append(msec)
+            card.append(seg)
+            card.append(desc_lbl)
+            card.append(_make_divider())
 
-            # Quick System Alert Filters
-            fsec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            fsec.add_css_class("bar-popup-section")
             flbl = Gtk.Label(label="Quick Alert Filters", xalign=0)
             flbl.add_css_class("bar-popup-sub")
-            fsec.append(flbl)
+            card.append(flbl)
+
+            fsec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+            fsec.add_css_class("bar-popup-section")
             for akey, alabel in (
                 ("dotfiles_updates", "Dotfiles Updates"),
                 ("battery", "Battery & Power"),
@@ -1413,11 +2307,12 @@ def launch_bar_popup(panel: str) -> int:
             spacer = Gtk.Box()
             spacer.set_vexpand(True)
             card.append(spacer)
+            card.append(_make_divider())
 
-            # Footer actions
-            fgrid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            fgrid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             fgrid.set_homogeneous(True)
             hist_btn = Gtk.Button(label="SwayNC History")
+            hist_btn.add_css_class("flat")
             hist_btn.add_css_class("bar-popup-action-tile")
             hist_btn.connect(
                 "clicked",
@@ -1427,6 +2322,7 @@ def launch_bar_popup(panel: str) -> int:
                 ),
             )
             cfg_btn = Gtk.Button(label="Settings")
+            cfg_btn.add_css_class("flat")
             cfg_btn.add_css_class("bar-popup-action-tile")
             cfg_btn.connect("clicked", lambda *_: (close_popup(), spawn_detached(["pee-settings", "--page", "notifications"])))
             fgrid.append(hist_btn)

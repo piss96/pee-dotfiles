@@ -436,6 +436,8 @@ class PeeSettingsApp(Adw.Application):
 
         toast_overlay.set_child(split)
         win.set_content(toast_overlay)
+        if initial == "about":
+            win.set_focus(about_btn)
         win.present()
 
 
