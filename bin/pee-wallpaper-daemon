@@ -124,31 +124,52 @@ def _find_fallback_wallpaper(settings: dict) -> str:
     return ""
 
 
+def _extract_static_frame_for_matugen(image_path: str) -> str:
+    """If image_path is an animated GIF, extract frame 0 PNG so matugen always succeeds."""
+    p = Path(image_path)
+    if p.suffix.lower() != ".gif" or not p.is_file():
+        return image_path
+    try:
+        from PIL import Image  # type: ignore
+
+        still = WALLPAPER_STATE_FILE.parent / f"gif-still-{p.stem}.png"
+        WALLPAPER_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        if not still.is_file() or still.stat().st_mtime < p.stat().st_mtime:
+            with Image.open(p) as im:
+                im.seek(0)
+                im.convert("RGB").save(still, "PNG")
+        if still.is_file():
+            return str(still)
+    except Exception:
+        pass
+    return image_path
+
+
+def build_matugen_reload_cmd(image_path: str) -> str:
+    """Build shell command to run matugen and cleanly restart Waybar + reload Hyprland/Kitty."""
+    img = shlex.quote(str(image_path))
+    return (
+        'export PATH="$HOME/.local/bin:$PATH"; '
+        f'(matugen image {img} --prefer darkness >/dev/null 2>&1 '
+        f'|| matugen image {img} >/dev/null 2>&1) || exit 0; '
+        '(hyprctl reload >/dev/null 2>&1 || true); '
+        'if [ ! -f "$HOME/.config/waybar/style.css" ] '
+        '|| ! grep -q "colors-matugen\\.css" "$HOME/.config/waybar/style.css" 2>/dev/null; then '
+        '  pee-apply --no-reload >/dev/null 2>&1 || true; '
+        'fi; '
+        'pee-waybar-start --restart >/dev/null 2>&1 || true; '
+        'pkill -SIGUSR1 -x kitty >/dev/null 2>&1 || true; '
+        'exit 0'
+    )
+
+
 def run_matugen_if_enabled(image_path: str, settings: dict) -> None:
     if not settings.get("home", {}).get("auto_theme_matugen", False):
         return
     if not image_path or not Path(image_path).exists() or not shutil.which("matugen"):
         return
-    img = shlex.quote(str(image_path))
-    # 1. Regenerate all matugen templates (waybar CSS, Hyprland Lua, Kitty conf)
-    # 2. Reload each consumer live so the palette changes instantly — no reboot:
-    #    - Hyprland: `hyprctl reload` re-reads colors-matugen.lua (borders)
-    #    - Waybar: `killall -SIGUSR2 waybar` makes waybar re-open its CSS (reload_style_on_change
-    #      only watches on its own file-write events in some versions; the signal forces it)
-    #    - Kitty: SIGUSR1 makes it re-read colors-matugen.conf
-    # --prefer darkness: matugen aborts in non-interactive contexts when the wallpaper
-    # yields multiple candidate colors, which silently killed auto-theming before.
-    cmd = (
-        f'matugen image {img} --prefer darkness >/dev/null 2>&1 && '
-        '(hyprctl reload >/dev/null 2>&1 || true); '
-        'if pgrep -x waybar >/dev/null 2>&1; then '
-        '  pkill -SIGUSR2 -x waybar >/dev/null 2>&1 || true; '
-        'else '
-        '  pee-waybar-start >/dev/null 2>&1 || true; '
-        'fi; '
-        'pkill -SIGUSR1 -x kitty >/dev/null 2>&1 || true; '
-        'exit 0'
-    )
+    target_img = _extract_static_frame_for_matugen(image_path)
+    cmd = build_matugen_reload_cmd(target_img)
     subprocess.Popen(
         ["bash", "-c", cmd],
         stdout=subprocess.DEVNULL,
@@ -210,21 +231,10 @@ def set_desktop_wallpaper(kind: str, source: str, title: str = "", preview: str 
     else:
         stop_wallpaper_engine()
         apply_static_image(source, transition="fade")
+        if kind == "gif":
+            _extract_static_frame_for_matugen(source)
         run_matugen_if_enabled(source, settings)
         prev = preview or source
-        if kind == "gif":
-            try:
-                from PIL import Image  # type: ignore
-
-                gif_p = Path(source)
-                still = WALLPAPER_STATE_FILE.parent / f"gif-still-{gif_p.stem}.png"
-                WALLPAPER_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-                if gif_p.is_file() and (not still.is_file() or still.stat().st_mtime < gif_p.stat().st_mtime):
-                    with Image.open(gif_p) as im:
-                        im.seek(0)
-                        im.convert("RGB").save(still, "PNG")
-            except Exception:
-                pass
 
     state = {"kind": kind, "source": source, "title": title, "preview": prev, "paused": False}
     WALLPAPER_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)

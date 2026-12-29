@@ -1029,9 +1029,24 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertTrue(wb_start.is_file())
         res = subprocess.run(["bash", "-n", str(wb_start)], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("flock -w 4 9", wb_start.read_text(encoding="utf-8"))
         autostart_src = (REPO_ROOT / "config" / "hypr" / "lua" / "autostart.lua").read_text(encoding="utf-8")
         self.assertIn('hl.exec_cmd("pee-waybar-start")', autostart_src)
         self.assertNotIn("Inter 10", autostart_src)
+
+        # Verify wallpaper change runs matugen and restarts Waybar cleanly (instead of flaky SIGUSR2)
+        wp_loader = importlib.machinery.SourceFileLoader("pee_wp_daemon_mat", str(REPO_ROOT / "bin" / "pee-wallpaper-daemon"))
+        wp_spec = importlib.util.spec_from_loader(wp_loader.name, wp_loader)
+        assert wp_spec is not None
+        wp_d = importlib.util.module_from_spec(wp_spec)
+        wp_loader.exec_module(wp_d)
+        mat_cmd = wp_d.build_matugen_reload_cmd("/tmp/my wallpaper.jpg")
+        self.assertIn("pee-waybar-start --restart", mat_cmd)
+        self.assertNotIn("SIGUSR2", mat_cmd)
+        mat_res = subprocess.run(["bash", "-n"], input=mat_cmd, text=True, capture_output=True)
+        self.assertEqual(mat_res.returncode, 0, mat_res.stderr)
+        mat_wb_tpl = (REPO_ROOT / "config" / "matugen" / "templates" / "waybar.css").read_text(encoding="utf-8")
+        self.assertIn("window#waybar.background,", mat_wb_tpl)
 
         # 5. Waybar modules wired cleanly to pee-bar-popup (media, CPU/GPU/RAM share sysmon) & 26 px bar height
         from pee.ui.bar_popups import parse_lrc_lyrics

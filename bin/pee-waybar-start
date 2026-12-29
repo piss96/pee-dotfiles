@@ -16,51 +16,66 @@ if ! command -v waybar >/dev/null 2>&1; then
     exit 0
 fi
 
-# Prevent duplicate concurrent startup watchers
+# Prevent duplicate concurrent startup watchers; --restart waits briefly so rapid wallpaper switches never drop
 LOCK_DIR="${XDG_RUNTIME_DIR:-/tmp}/pee-dotfiles"
 mkdir -p "$LOCK_DIR" 2>/dev/null || true
 LOCK_FILE="$LOCK_DIR/waybar-start.lock"
 exec 9>"$LOCK_FILE"
-if ! flock -n 9; then
-    exit 0
+if [ "$RESTART" -eq 1 ]; then
+    if ! flock -w 4 9; then
+        exit 0
+    fi
+else
+    if ! flock -n 9; then
+        exit 0
+    fi
 fi
 
 if [ "$RESTART" -eq 1 ]; then
     pkill -x waybar >/dev/null 2>&1 || true
-    sleep 0.25
+    for _ in $(seq 1 15); do
+        pgrep -x waybar >/dev/null 2>&1 || break
+        sleep 0.05
+    done
 elif pgrep -x waybar >/dev/null 2>&1; then
     exit 0
 fi
 
-# Ensure generated Waybar config & CSS exist before first launch
+# Ensure generated Waybar config & CSS exist before launch
 if [ ! -f "$HOME/.config/waybar/config.jsonc" ] || [ ! -f "$HOME/.config/waybar/style.css" ]; then
     pee-apply --no-reload >/dev/null 2>&1 || true
 fi
 
-# Wait up to 6s for Hyprland monitor output & Wayland display to finish initializing
-if command -v hyprctl >/dev/null 2>&1; then
-    for _ in $(seq 1 30); do
-        if [ -n "${WAYLAND_DISPLAY:-}" ] && hyprctl monitors -j 2>/dev/null | grep -q '"name"'; then
-            break
-        fi
-        sleep 0.2
-    done
-else
-    sleep 0.4
+# On boot (non-restart), wait up to 6s for Hyprland monitor output & Wayland display to settle
+if [ "$RESTART" -eq 0 ] || [ -z "${WAYLAND_DISPLAY:-}" ]; then
+    if command -v hyprctl >/dev/null 2>&1; then
+        for _ in $(seq 1 30); do
+            if [ -n "${WAYLAND_DISPLAY:-}" ] && hyprctl monitors -j 2>/dev/null | grep -q '"name"'; then
+                break
+            fi
+            sleep 0.2
+        done
+    else
+        sleep 0.4
+    fi
 fi
 
-# Launch Waybar with automatic retry if an early boot race kills it in the first 2 seconds
+# Launch Waybar with automatic retry if an early boot race kills it
+verify_delay="1.4"
+if [ "$RESTART" -eq 1 ]; then
+    verify_delay="0.5"
+fi
 for attempt in 1 2 3 4; do
     if pgrep -x waybar >/dev/null 2>&1; then
         break
     fi
     nohup waybar >/tmp/pee-waybar.log 2>&1 </dev/null &
     wb_pid=$!
-    sleep 1.4
+    sleep "$verify_delay"
     if kill -0 "$wb_pid" 2>/dev/null && pgrep -x waybar >/dev/null 2>&1; then
         exit 0
     fi
-    sleep 0.5
+    sleep 0.35
 done
 
 exit 0

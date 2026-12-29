@@ -1717,9 +1717,8 @@ def apply_all(settings: dict[str, Any], reload_services: bool = True) -> dict[st
         if img and Path(img).is_file():
             # --prefer darkness: without it matugen fails in non-interactive shells when
             # the wallpaper yields multiple candidate colors ("no preference inputted")
-            _run_quiet(["matugen", "image", img, "--prefer", "darkness"])
-            # Re-tint running consumers right after matugen writes its templates
-            _run_quiet(["pkill", "-SIGUSR2", "-x", "waybar"])
+            if not _run_quiet(["matugen", "image", img, "--prefer", "darkness"]):
+                _run_quiet(["matugen", "image", img])
 
     # Reload Hyprland live if running
     if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
