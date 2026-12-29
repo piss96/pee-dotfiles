@@ -1034,7 +1034,7 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertIn('hl.exec_cmd("pee-waybar-start")', autostart_src)
         self.assertNotIn("Inter 10", autostart_src)
 
-        # Verify wallpaper change runs matugen and restarts Waybar cleanly (instead of flaky SIGUSR2)
+        # Verify wallpaper change runs matugen, restarts Waybar, and reloads SwayNC CSS cleanly
         wp_loader = importlib.machinery.SourceFileLoader("pee_wp_daemon_mat", str(REPO_ROOT / "bin" / "pee-wallpaper-daemon"))
         wp_spec = importlib.util.spec_from_loader(wp_loader.name, wp_loader)
         assert wp_spec is not None
@@ -1042,11 +1042,40 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         wp_loader.exec_module(wp_d)
         mat_cmd = wp_d.build_matugen_reload_cmd("/tmp/my wallpaper.jpg")
         self.assertIn("pee-waybar-start --restart", mat_cmd)
+        self.assertIn("swaync-client -rs", mat_cmd)
         self.assertNotIn("SIGUSR2", mat_cmd)
         mat_res = subprocess.run(["bash", "-n"], input=mat_cmd, text=True, capture_output=True)
         self.assertEqual(mat_res.returncode, 0, mat_res.stderr)
         mat_wb_tpl = (REPO_ROOT / "config" / "matugen" / "templates" / "waybar.css").read_text(encoding="utf-8")
         self.assertIn("window#waybar.background,", mat_wb_tpl)
+
+        # Verify Matugen SwayNC template + notification-action-filter hiding heart & Mute 1H while keeping Mark As Read
+        import re as _re
+
+        self.assertIn("[templates.swaync]", mat_cfg)
+        mat_snc_tpl = (REPO_ROOT / "config" / "matugen" / "templates" / "swaync.css").read_text(encoding="utf-8")
+        self.assertIn("border-left-color: @pee_accent;", mat_snc_tpl)
+        orig_snc = gen.SWAYNC_DIR
+        try:
+            gen.SWAYNC_DIR = self.tmp_path / "snc_test"
+            s_snc = get_default_settings()
+            snc_cfg_p, snc_css_p = gen.generate_swaync(s_snc)
+            snc_cfg_data = json.loads(snc_cfg_p.read_text(encoding="utf-8"))
+            self.assertTrue(snc_cfg_data.get("ignore-gtk-theme"))
+            af = snc_cfg_data["notification-action-filter"]
+            heart_re = _re.compile(af["hide-heart"]["text-matcher"])
+            mute_re = _re.compile(af["hide-mute-1h"]["text-matcher"])
+            self.assertIsNotNone(heart_re.search("❤️"))
+            self.assertIsNotNone(heart_re.search("❤"))
+            self.assertIsNone(heart_re.search("Mark As Read"))
+            self.assertIsNotNone(mute_re.search("Mute 1H"))
+            self.assertIsNotNone(mute_re.search("Mute 1 hour"))
+            self.assertIsNone(mute_re.search("Mark As Read"))
+            snc_css_txt = snc_css_p.read_text(encoding="utf-8")
+            self.assertTrue(snc_css_txt.startswith('@import "colors-matugen.css";'))
+            self.assertIn(".notification-action > button {", snc_css_txt)
+        finally:
+            gen.SWAYNC_DIR = orig_snc
 
         # 5. Waybar modules wired cleanly to pee-bar-popup (media, CPU/GPU/RAM share sysmon) & 26 px bar height
         from pee.ui.bar_popups import parse_lrc_lyrics

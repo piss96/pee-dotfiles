@@ -146,7 +146,7 @@ def _extract_static_frame_for_matugen(image_path: str) -> str:
 
 
 def build_matugen_reload_cmd(image_path: str) -> str:
-    """Build shell command to run matugen and cleanly restart Waybar + reload Hyprland/Kitty."""
+    """Build shell command to run matugen and cleanly reload Waybar, SwayNC, Hyprland, and Kitty."""
     img = shlex.quote(str(image_path))
     return (
         'export PATH="$HOME/.local/bin:$PATH"; '
@@ -154,10 +154,13 @@ def build_matugen_reload_cmd(image_path: str) -> str:
         f'|| matugen image {img} >/dev/null 2>&1) || exit 0; '
         '(hyprctl reload >/dev/null 2>&1 || true); '
         'if [ ! -f "$HOME/.config/waybar/style.css" ] '
-        '|| ! grep -q "colors-matugen\\.css" "$HOME/.config/waybar/style.css" 2>/dev/null; then '
+        '|| ! grep -q "colors-matugen\\.css" "$HOME/.config/waybar/style.css" 2>/dev/null '
+        '|| [ ! -f "$HOME/.config/swaync/style.css" ] '
+        '|| ! grep -q "colors-matugen\\.css" "$HOME/.config/swaync/style.css" 2>/dev/null; then '
         '  pee-apply --no-reload >/dev/null 2>&1 || true; '
         'fi; '
         'pee-waybar-start --restart >/dev/null 2>&1 || true; '
+        '(swaync-client -rs >/dev/null 2>&1 || true); '
         'pkill -SIGUSR1 -x kitty >/dev/null 2>&1 || true; '
         'exit 0'
     )

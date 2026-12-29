@@ -136,6 +136,7 @@ def perform_update(branch: str = "main") -> tuple[bool, str]:
             (REPO_DIR / "config" / "matugen" / "templates" / "waybar.css", Path.home() / ".config" / "matugen" / "templates" / "waybar.css"),
             (REPO_DIR / "config" / "matugen" / "templates" / "kitty.conf", Path.home() / ".config" / "matugen" / "templates" / "kitty.conf"),
             (REPO_DIR / "config" / "matugen" / "templates" / "pee-colors.json", Path.home() / ".config" / "matugen" / "templates" / "pee-colors.json"),
+            (REPO_DIR / "config" / "matugen" / "templates" / "swaync.css", Path.home() / ".config" / "matugen" / "templates" / "swaync.css"),
         ]:
             if src.is_file():
                 dst.parent.mkdir(parents=True, exist_ok=True)

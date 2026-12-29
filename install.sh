@@ -409,6 +409,7 @@ rm -f "$HOME/.config/matugen/templates/hyprland.conf"
 ln -sfn "$REPO_DIR/config/matugen/templates/hyprland.lua" "$HOME/.config/matugen/templates/hyprland.lua"
 ln -sfn "$REPO_DIR/config/matugen/templates/kitty.conf" "$HOME/.config/matugen/templates/kitty.conf"
 ln -sfn "$REPO_DIR/config/matugen/templates/pee-colors.json" "$HOME/.config/matugen/templates/pee-colors.json"
+ln -sfn "$REPO_DIR/config/matugen/templates/swaync.css" "$HOME/.config/matugen/templates/swaync.css"
 
 for unit in pee-updater.service pee-updater.timer pee-nightlight.service pee-nightlight.timer; do
     cp -f "$REPO_DIR/config/systemd/user/$unit" "$HOME/.config/systemd/user/$unit"

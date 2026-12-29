@@ -17,3 +17,7 @@ output_path = "~/.config/kitty/colors-matugen.conf"
 [templates.pee_colors]
 input_path = "~/.config/matugen/templates/pee-colors.json"
 output_path = "~/.config/pee-dotfiles/matugen-colors.json"
+
+[templates.swaync]
+input_path = "~/.config/matugen/templates/swaync.css"
+output_path = "~/.config/swaync/colors-matugen.css"
