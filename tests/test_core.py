@@ -890,6 +890,9 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
             ".pee-empty-card",
             ".pee-apply-idle",
             ".pee-sidebar-footer",
+            "@define-color sidebar_bg_color #0f1015;",
+            "@define-color sidebar_backdrop_color #0f1015;",
+            "window.pee-app-window .sidebar-pane",
         ):
             self.assertIn(cls, css)
         self.assertEqual(css.count("{"), css.count("}"))

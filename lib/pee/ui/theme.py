@@ -29,13 +29,21 @@ def build_css(accent_hex: str = "#89b4fa") -> str:
     acc_72 = f"rgba({r}, {g}, {b}, 0.72)"
 
     return f"""
-/* ── Explicit Dark Palette Tokens (guards against light-mode portal fallback) ─ */
+/* ── Explicit Dark Palette Tokens (guards against light-mode & grey sidebar fallback) */
 @define-color window_bg_color #0f1015;
 @define-color window_fg_color #eceef4;
-@define-color view_bg_color #14151c;
+@define-color view_bg_color #0f1015;
 @define-color view_fg_color #eceef4;
 @define-color headerbar_bg_color #0f1015;
 @define-color headerbar_fg_color #eceef4;
+@define-color sidebar_bg_color #0f1015;
+@define-color sidebar_fg_color #eceef4;
+@define-color sidebar_backdrop_color #0f1015;
+@define-color sidebar_shade_color transparent;
+@define-color sidebar_border_color rgba(255, 255, 255, 0.05);
+@define-color secondary_sidebar_bg_color #0f1015;
+@define-color secondary_sidebar_fg_color #eceef4;
+@define-color secondary_sidebar_backdrop_color #0f1015;
 @define-color card_bg_color #171821;
 @define-color card_fg_color #eceef4;
 @define-color popover_bg_color #1b1c26;
@@ -45,7 +53,8 @@ def build_css(accent_hex: str = "#89b4fa") -> str:
 
 /* ── Calm Matte Obsidian Settings Window (Serpantinum-Inspired) ───────────── */
 window.pee-app-window,
-window.pee-app-window.background {{
+window.pee-app-window.background,
+window.pee-app-window:backdrop {{
     background-color: #0f1015;
     background-image: none;
     color: #eceef4;
@@ -68,18 +77,23 @@ window.power-overlay-window.background {{
 }}
 
 /* ── Seamless Borderless Headerbars & Clean Page Rhythm ───────────────────── */
-window.pee-app-window headerbar {{
-    background-color: #0f1015;
+window.pee-app-window headerbar,
+window.pee-app-window headerbar:backdrop {{
+    background-color: transparent;
+    background-image: none;
     border-bottom: none;
     box-shadow: none;
     min-height: 40px;
     padding: 3px 8px;
 }}
 
-window.pee-app-window .pee-sidebar-pane headerbar {{
-    background-color: #14151c;
+window.pee-app-window .pee-sidebar-pane headerbar,
+window.pee-app-window .pee-sidebar-pane headerbar:backdrop {{
+    background-color: transparent;
+    background-image: none;
     border-bottom: none;
-    border-right: 1px solid rgba(255, 255, 255, 0.05);
+    border-right: none;
+    box-shadow: none;
 }}
 
 window.pee-app-window preferencespage scrolledwindow > viewport,
@@ -103,9 +117,28 @@ window.pee-app-window preferencesgroup > box > box > label.description {{
     font-size: 11px;
 }}
 
-/* ── Serpantinum-Style Minimalist Sidebar ─────────────────────────────────── */
+/* ── Seamless Minimalist Sidebar (zero grey background behind section selector) */
+window.pee-app-window navigation-split-view,
+window.pee-app-window navigation-split-view > .sidebar-pane,
+window.pee-app-window navigation-split-view > .sidebar-pane:backdrop,
+window.pee-app-window navigation-split-view > .content-pane,
+window.pee-app-window navigation-split-view > .content-pane:backdrop,
+window.pee-app-window .sidebar-pane,
+window.pee-app-window .sidebar-pane:backdrop,
+window.pee-app-window .sidebar-pane > navigation-view-page,
+window.pee-app-window .pee-sidebar-pane,
+window.pee-app-window .pee-sidebar-pane > .top-bar,
+window.pee-app-window .pee-sidebar-pane > .bottom-bar,
+window.pee-app-window .pee-sidebar-pane scrolledwindow,
+window.pee-app-window .pee-sidebar-pane scrolledwindow > viewport,
+window.pee-app-window .pee-sidebar-pane undershoot.top,
+window.pee-app-window .pee-sidebar-pane undershoot.bottom {{
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}}
+
 window.pee-app-window .pee-sidebar-pane {{
-    background-color: #14151c;
     border-right: 1px solid rgba(255, 255, 255, 0.05);
 }}
 
@@ -141,7 +174,8 @@ window.pee-app-window .pee-sidebar-search-btn:checked {{
 }}
 
 window.pee-app-window .navigation-sidebar {{
-    background-color: #14151c;
+    background-color: transparent;
+    background-image: none;
     border-right: none;
     padding: 4px 8px 8px 8px;
 }}
@@ -212,7 +246,7 @@ window.pee-app-window .pee-sidebar-sep {{
 window.pee-app-window .pee-sidebar-footer {{
     border-top: 1px solid rgba(255, 255, 255, 0.05);
     padding: 5px 8px 6px 8px;
-    background-color: #14151c;
+    background-color: transparent;
 }}
 
 window.pee-app-window .pee-sidebar-footer-btn {{
