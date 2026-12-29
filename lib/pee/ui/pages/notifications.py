@@ -53,7 +53,7 @@ def build_notifications_page(
 
     pos_grid = make_position_grid(
         _NOTIF_GRID_CELLS,
-        str(notif.get("position", "top-right")),
+        str(notif.get("position", "top-center")),
         lambda pid: (notif.__setitem__("position", pid), mark_dirty()),
     )
     pos_group.add(pos_grid)

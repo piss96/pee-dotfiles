@@ -11,7 +11,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # type: ignore
 
 from ...settings import ACCENT_COLOR_PRESETS
-from ..theme import load_css
+from ..theme import load_css, resolve_theme_accent
 from ..widgets import add_row_icon, make_segmented_control, make_slider_row
 
 
@@ -34,7 +34,7 @@ def build_appearance_page(
 
     matugen_sw = Adw.SwitchRow(
         title="Auto-Theme from Wallpaper",
-        subtitle="Adapts Waybar, Hyprland borders, and Kitty colors with Matugen",
+        subtitle="Adapts Settings, Waybar, Hyprland borders, and Kitty text/colors with Matugen",
         active=bool(home.get("auto_theme_matugen", True)),
     )
     add_row_icon(matugen_sw, "preferences-color-symbolic", accent=True)
@@ -59,7 +59,7 @@ def build_appearance_page(
                 b.add_css_class("color-swatch-active")
             else:
                 b.remove_css_class("color-swatch-active")
-        if on_accent_change is not None:
+        if on_accent_change is not None and not home.get("auto_theme_matugen", True):
             on_accent_change(hex_val)
         mark_dirty()
 
@@ -82,11 +82,15 @@ def build_appearance_page(
         auto_on = matugen_sw.get_active()
         accent_row.set_opacity(0.65 if auto_on else 1.0)
 
+    def _on_matugen_toggled(r: Adw.SwitchRow, *_a: Any) -> None:
+        home["auto_theme_matugen"] = r.get_active()
+        _sync_accent_dim()
+        if on_accent_change is not None:
+            on_accent_change(resolve_theme_accent(settings))
+        mark_dirty()
+
     _sync_accent_dim()
-    matugen_sw.connect(
-        "notify::active",
-        lambda r, *_: (home.__setitem__("auto_theme_matugen", r.get_active()), _sync_accent_dim(), mark_dirty()),
-    )
+    matugen_sw.connect("notify::active", _on_matugen_toggled)
 
     font_row = Adw.ActionRow(
         title="UI Text Size",
@@ -210,11 +214,11 @@ def build_appearance_page(
     glass_group.add(
         make_slider_row(
             "Kitty Terminal Opacity",
-            "Text stays 100% sharp while the background blurs",
+            "80% frosted default — text stays 100% sharp while the background blurs",
             0.40,
             1.00,
             0.02,
-            float(home.get("kitty_opacity", 0.82)),
+            float(home.get("kitty_opacity", 0.80)),
             lambda v: (home.__setitem__("kitty_opacity", round(v, 2)), mark_dirty()),
             fmt=lambda v: f"{int(round(v * 100))}%",
             icon_name="utilities-terminal-symbolic",
@@ -231,11 +235,11 @@ def build_appearance_page(
     adv_exp.add_row(
         make_slider_row(
             "Active Window Opacity",
-            "Focused application window",
+            "100% solid default for crisp focused windows",
             0.60,
             1.00,
             0.02,
-            float(home.get("window_active_opacity", 0.96)),
+            float(home.get("window_active_opacity", 1.00)),
             lambda v: (home.__setitem__("window_active_opacity", round(v, 2)), mark_dirty()),
             fmt=lambda v: f"{int(round(v * 100))}%",
         )
@@ -243,11 +247,11 @@ def build_appearance_page(
     adv_exp.add_row(
         make_slider_row(
             "Inactive Window Opacity",
-            "Slightly softens unfocused background windows",
+            "100% solid default (lower slightly to dim background windows)",
             0.50,
             1.00,
             0.02,
-            float(home.get("window_inactive_opacity", 0.90)),
+            float(home.get("window_inactive_opacity", 1.00)),
             lambda v: (home.__setitem__("window_inactive_opacity", round(v, 2)), mark_dirty()),
             fmt=lambda v: f"{int(round(v * 100))}%",
         )

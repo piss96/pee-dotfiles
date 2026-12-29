@@ -141,7 +141,11 @@ def run_matugen_if_enabled(image_path: str, settings: dict) -> None:
     cmd = (
         f'matugen image {img} --prefer darkness >/dev/null 2>&1 && '
         '(hyprctl reload >/dev/null 2>&1 || true); '
-        'pkill -SIGUSR2 -x waybar >/dev/null 2>&1 || true; '
+        'if pgrep -x waybar >/dev/null 2>&1; then '
+        '  pkill -SIGUSR2 -x waybar >/dev/null 2>&1 || true; '
+        'else '
+        '  pee-waybar-start >/dev/null 2>&1 || true; '
+        'fi; '
         'pkill -SIGUSR1 -x kitty >/dev/null 2>&1 || true; '
         'exit 0'
     )

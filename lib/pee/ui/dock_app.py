@@ -95,7 +95,7 @@ def launch_dock(only_if_enabled: bool = False) -> int:
         return 0
 
     from .layer_shell import is_layer_shell_available, load_layer_shell
-    from .theme import apply_css, load_css, resolve_icon_name
+    from .theme import apply_css, load_css, resolve_icon_name, resolve_theme_accent
 
     Gtk4LayerShell = load_layer_shell()
 
@@ -123,7 +123,7 @@ def launch_dock(only_if_enabled: bool = False) -> int:
 
         def do_activate(self) -> None:
             dock_cfg = self.settings.get("dock", {})
-            accent = str(self.settings.get("home", {}).get("accent_color", "#89b4fa"))
+            accent = resolve_theme_accent(self.settings)
             pos = str(dock_cfg.get("position", "bottom"))
             if pos not in ("bottom", "left", "right"):
                 pos = "bottom"

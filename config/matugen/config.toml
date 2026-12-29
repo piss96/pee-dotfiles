@@ -13,3 +13,7 @@ output_path = "~/.config/hypr/lua/colors-matugen.lua"
 [templates.kitty]
 input_path = "~/.config/matugen/templates/kitty.conf"
 output_path = "~/.config/kitty/colors-matugen.conf"
+
+[templates.pee_colors]
+input_path = "~/.config/matugen/templates/pee-colors.json"
+output_path = "~/.config/pee-dotfiles/matugen-colors.json"

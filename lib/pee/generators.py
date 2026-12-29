@@ -21,6 +21,7 @@ from .paths import (
     HYPR_CONF_D,
     HYPR_DIR,
     KITTY_DIR,
+    MATUGEN_COLORS_FILE,
     REPO_DIR,
     SWAYNC_DIR,
     WAYBAR_AUTOHIDE_PID_FILE,
@@ -28,6 +29,7 @@ from .paths import (
     ensure_dirs,
 )
 from .settings import KEYBIND_DEFINITIONS, KEYBOARD_LAYOUT_PRESETS
+from .ui.theme import resolve_theme_accent
 
 
 def _hex_to_rgba(hex_color: str, alpha: float) -> str:
@@ -183,9 +185,9 @@ def generate_hypr_look(settings: dict[str, Any]) -> Path:
     blur_size = max(1, min(16, int(home.get("blur_size", 8))))
     blur_passes = max(1, min(4, int(home.get("blur_passes", 3))))
     blur_vibrancy = max(0.0, min(0.5, float(home.get("blur_vibrancy", 0.24))))
-    active_op = max(0.5, min(1.0, float(home.get("window_active_opacity", 0.96))))
-    inactive_op = max(0.4, min(1.0, float(home.get("window_inactive_opacity", 0.90))))
-    kitty_op = max(0.35, min(1.0, float(home.get("kitty_opacity", 0.82))))
+    active_op = max(0.5, min(1.0, float(home.get("window_active_opacity", 1.00))))
+    inactive_op = max(0.4, min(1.0, float(home.get("window_inactive_opacity", 1.00))))
+    kitty_op = max(0.35, min(1.0, float(home.get("kitty_opacity", 0.80))))
 
     # Zero gap on the edge touching Waybar; ultra-small 3px gap on the other 3 edges so wallpaper peeks through
     edge_gap = 3
@@ -351,7 +353,7 @@ hl.animation({{ leaf = "specialWorkspace", enabled = true, speed = 3.4, bezier =
 def generate_kitty_overrides(settings: dict[str, Any]) -> Path:
     """Generate ~/.config/kitty/user-overrides.conf so Kitty transparency & accent sync live."""
     home = settings.get("home", {})
-    kitty_op = max(0.35, min(1.0, float(home.get("kitty_opacity", 0.82))))
+    kitty_op = max(0.35, min(1.0, float(home.get("kitty_opacity", 0.80))))
     blur_on = bool(home.get("blur_enabled", True)) and not bool(home.get("low_ram_mode", False))
     matugen_on = bool(home.get("auto_theme_matugen", False))
     accent = str(home.get("accent_color", "#89b4fa")).strip()
@@ -408,6 +410,7 @@ def ensure_matugen_stubs(settings: dict[str, Any]) -> None:
         (HYPR_CONF_D / "colors-matugen.lua", "-- Matugen auto-theming inactive (managed by pee-dotfiles)\n"),
         (KITTY_DIR / "colors-matugen.conf", "# Matugen auto-theming inactive (managed by pee-dotfiles)\n"),
         (WAYBAR_DIR / "colors-matugen.css", "/* Matugen auto-theming inactive */\n"),
+        (MATUGEN_COLORS_FILE, '{"_status": "auto-theming inactive"}\n'),
     ]
     for path, placeholder in stubs:
         exists = path.exists()
@@ -725,7 +728,7 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
             "format": "{icon} {volume}%" if not is_vertical else "{icon}\n{volume}",
             "format-muted": "󰝟",
             "format-icons": ["", "", ""],
-            "on-click": "pwvucontrol || pavucontrol",
+            "on-click": "pee-bar-popup sound",
             "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
             "on-scroll-up": "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+",
             "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-",
@@ -736,7 +739,7 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
             "format-disconnected": "󰖪",
             "tooltip-format-wifi": "{essid} ({signalStrength}%)\n{ipaddr}",
             "tooltip-format-ethernet": "{ifname}: {ipaddr}",
-            "on-click": "nm-connection-editor || pee-terminal -e nmtui",
+            "on-click": "pee-bar-popup wifi",
         },
         "bluetooth": {
             "format": "",
@@ -744,7 +747,7 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
             "format-off": "󰂲",
             "tooltip-format": "{controller_alias}\n{num_connections} connected",
             "tooltip-format-connected": "{device_enumerate}",
-            "on-click": "blueman-manager || pee-terminal -e bluetoothctl",
+            "on-click": "pee-bar-popup bluetooth",
         },
         "battery": {
             "states": {"warning": 30, "critical": 15},
@@ -752,30 +755,33 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
             "format-charging": "󰂄 {capacity}%" if not is_vertical else "󰂄\n{capacity}",
             "format-plugged": " {capacity}%" if not is_vertical else "\n{capacity}",
             "format-icons": ["", "", "", "", ""],
-            "tooltip-format": "{timeTo} • Click to cycle cpupower governor",
-            "on-click": "pee-perf cycle-power-profile",
+            "tooltip-format": "{timeTo} • Click for Battery, Power & CPU Profile",
+            "on-click": "pee-bar-popup battery",
         },
         "custom/cpupower": {
             "exec": "pee-perf waybar",
             "return-type": "json",
             "interval": 5,
             "signal": 10,
-            "on-click": "pee-perf cycle-power-profile",
+            "on-click": "pee-bar-popup battery",
         },
         "cpu": {
             "format": " {usage}%" if not is_vertical else "\n{usage}%",
             "tooltip": True,
             "interval": 3,
+            "on-click": "pee-bar-popup sysmon",
         },
         "memory": {
             "format": " {used:0.1f}G" if not is_vertical else "\n{percentage}%",
             "tooltip-format": "RAM: {used:0.1f} GiB / {total:0.1f} GiB ({percentage}%)",
             "interval": 5,
+            "on-click": "pee-bar-popup sysmon",
         },
         "custom/gpu": {
             "exec": "pee-gpu",
             "return-type": "json",
             "interval": 4,
+            "on-click": "pee-bar-popup sysmon",
         },
         "custom/notification": {
             "tooltip": False,
@@ -789,7 +795,7 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
             "return-type": "json",
             "exec-if": "command -v swaync-client",
             "exec": "swaync-client -swb",
-            "on-click": "swaync-client -t -sw",
+            "on-click": "pee-bar-popup notifications",
             "on-click-right": "swaync-client -d -sw",
             "escape": True,
         },
@@ -803,7 +809,7 @@ def generate_waybar(settings: dict[str, Any]) -> tuple[Path, Path]:
     if is_vertical:
         config_obj["width"] = width
     else:
-        config_obj["height"] = max(height, 28) if stacked_weather_clock else height
+        config_obj["height"] = height
 
     bg_rgba = _hex_to_rgba("#12131c", transparency)
     pill_rgba = f"rgba(255, 255, 255, {min(0.085, max(0.045, transparency * 0.08)):.2f})"
@@ -1165,12 +1171,11 @@ tooltip label {{
 def generate_swaync(settings: dict[str, Any]) -> tuple[Path, Path]:
     """Generate SwayNC config.json and Liquid Glass style.css supporting all 7 notification positions."""
     notif = settings.get("notifications", {})
-    home = settings.get("home", {})
-    accent = str(home.get("accent_color", "#89b4fa"))
+    accent = resolve_theme_accent(settings)
     acc_soft = _hex_to_rgba(accent, 0.22)
     acc_border = _hex_to_rgba(accent, 0.48)
 
-    pos = str(notif.get("position", "top-right"))
+    pos = str(notif.get("position", "top-center"))
     timeout = int(notif.get("timeout_seconds", 5))
     muted_apps: list[str] = list(notif.get("muted_apps", []))
 
@@ -1183,7 +1188,7 @@ def generate_swaync(settings: dict[str, Any]) -> tuple[Path, Path]:
         "bottom-center": ("center", "bottom", ""),
         "bottom-right": ("right", "bottom", ""),
     }
-    pos_x, pos_y, extra_margin = pos_map.get(pos, ("right", "top", ""))
+    pos_x, pos_y, extra_margin = pos_map.get(pos, ("center", "top", ""))
 
     visibility: dict[str, Any] = {}
     for idx, app_name in enumerate(muted_apps):
@@ -1390,7 +1395,7 @@ def generate_hyprlock(settings: dict[str, Any]) -> Path:
     """Generate Liquid Glass minimalist hyprlock.conf matching pee-liquid-greeter."""
     wp = settings.get("wallpaper", {})
     home = settings.get("home", {})
-    accent = str(home.get("accent_color", "#89b4fa"))
+    accent = resolve_theme_accent(settings)
     acc_check = _hex_to_rgba(accent, 0.92)
     glass_op = max(0.14, min(0.75, float(wp.get("greeter_glass_opacity", 0.30))))
 
@@ -1501,7 +1506,7 @@ def generate_fastfetch(settings: dict[str, Any]) -> Path:
     home = settings.get("home", {})
     logo_mode = str(home.get("fastfetch_logo_mode", "default"))
     logo_path = str(home.get("fastfetch_logo_path", ""))
-    accent_ansi = _hex_to_ansi_fg(str(home.get("accent_color", "#89b4fa")))
+    accent_ansi = _hex_to_ansi_fg(resolve_theme_accent(settings))
 
     logo_cfg: dict[str, Any] = {
         "padding": {"top": 1, "left": 2, "right": 3},
@@ -1737,21 +1742,24 @@ def apply_all(settings: dict[str, Any], reload_services: bool = True) -> dict[st
 
     # Restart/reload Waybar & autohide helper
     if shutil.which("waybar"):
-        _run_quiet(["pkill", "-x", "waybar"])
         _stop_pid_file(WAYBAR_AUTOHIDE_PID_FILE, "pee-waybar-autohide")
-        _run_bg(["waybar"])
+        if shutil.which("pee-waybar-start"):
+            _run_bg(["pee-waybar-start", "--restart"])
+        else:
+            _run_quiet(["pkill", "-x", "waybar"])
+            _run_bg(["waybar"])
         wb_mode = settings.get("waybar", {}).get("mode", "float")
         if wb_mode in ("autohide-float", "autohide-fill") and shutil.which("pee-waybar-autohide"):
             _run_bg(["pee-waybar-autohide"])
 
-    # Reload SwayNC & sync DND state
+    # Reload SwayNC & sync DND / Disable state
     if shutil.which("swaync-client"):
         _run_quiet(["swaync-client", "-R"])
         _run_quiet(["swaync-client", "-rs"])
         dnd_mode = settings.get("notifications", {}).get("dnd_mode", "off")
-        if dnd_mode == "dnd":
+        if dnd_mode in ("dnd", "disabled"):
             _run_quiet(["swaync-client", "-dn"])
-        elif dnd_mode in ("off", "disabled"):
+        elif dnd_mode == "off":
             _run_quiet(["swaync-client", "-df"])
 
     # Sync Fcitx5

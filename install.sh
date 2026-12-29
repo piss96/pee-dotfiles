@@ -408,6 +408,7 @@ ln -sfn "$REPO_DIR/config/matugen/templates/waybar.css" "$HOME/.config/matugen/t
 rm -f "$HOME/.config/matugen/templates/hyprland.conf"
 ln -sfn "$REPO_DIR/config/matugen/templates/hyprland.lua" "$HOME/.config/matugen/templates/hyprland.lua"
 ln -sfn "$REPO_DIR/config/matugen/templates/kitty.conf" "$HOME/.config/matugen/templates/kitty.conf"
+ln -sfn "$REPO_DIR/config/matugen/templates/pee-colors.json" "$HOME/.config/matugen/templates/pee-colors.json"
 
 for unit in pee-updater.service pee-updater.timer pee-nightlight.service pee-nightlight.timer; do
     cp -f "$REPO_DIR/config/systemd/user/$unit" "$HOME/.config/systemd/user/$unit"
@@ -500,7 +501,7 @@ if command -v hyprctl >/dev/null 2>&1 && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}"
     if ! pgrep -x "hypridle" >/dev/null 2>&1; then
         hypridle >/dev/null 2>&1 &
     fi
-    pgrep -x waybar >/dev/null || (sleep 0.5; waybar >/tmp/pee-waybar.log 2>&1 &)
+    pgrep -x waybar >/dev/null || "$HOME/.local/bin/pee-waybar-start" >/dev/null 2>&1 &
     pgrep -x swaync >/dev/null || swaync >/dev/null 2>&1 &
     disown -a 2>/dev/null || true
 fi

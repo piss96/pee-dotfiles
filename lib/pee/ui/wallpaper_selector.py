@@ -482,7 +482,9 @@ def launch_wallpaper_selector() -> int:
                 existing.close()
                 return
 
-            accent = str(self.settings.get("home", {}).get("accent_color", "#89b4fa"))
+            from .theme import resolve_theme_accent
+
+            accent = resolve_theme_accent(self.settings)
             win = Gtk.ApplicationWindow(application=self, title="pee-wallpaper-selector")
             win.add_css_class("wp-selector-window")
             win.set_decorated(False)

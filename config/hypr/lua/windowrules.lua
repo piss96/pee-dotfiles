@@ -71,6 +71,15 @@ hl.window_rule({
     stay_focused = true,
 })
 
+hl.window_rule({
+    name = "pee-bar-popup",
+    match = { class = "^(dev\\.piss96\\.pee\\.BarPopup\\..*|pee-bar-popup)$" },
+    float = true,
+    border_size = 0,
+    no_shadow = true,
+    stay_focused = true,
+})
+
 -- ── Native Hyprland Liquid Glass Blur for Layer Surfaces & Popovers ───────────
 hl.layer_rule({
     name = "blur-waybar",
@@ -91,6 +100,13 @@ hl.layer_rule({
 hl.layer_rule({
     name = "blur-pee-launcher",
     match = { namespace = "pee-launcher" },
+    blur = true,
+    ignore_alpha = 0.05,
+})
+
+hl.layer_rule({
+    name = "blur-pee-bar-popup",
+    match = { namespace = "pee-bar-popup" },
     blur = true,
     ignore_alpha = 0.05,
 })

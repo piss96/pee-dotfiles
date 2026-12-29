@@ -40,7 +40,7 @@ def build_launcher_page(
     )
     pos_grid = make_position_grid(
         _LAUNCHER_GRID_CELLS,
-        str(ln.get("position", "center")),
+        str(ln.get("position", "top-center")),
         lambda pid: (ln.__setitem__("position", pid), mark_dirty()),
     )
     pos_group.add(pos_grid)

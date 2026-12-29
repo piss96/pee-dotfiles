@@ -43,7 +43,7 @@ def launch_gui_dialog(exe_file: str) -> int:
         gi.require_version("Gtk", "4.0")
         gi.require_version("Adw", "1")
         from gi.repository import Adw, GLib, Gtk  # type: ignore
-        from pee.ui.theme import apply_css
+        from pee.ui.theme import apply_css, resolve_theme_accent
     except Exception:
         # Clean headless fallback if GTK4 unavailable
         settings = load_settings()
@@ -71,7 +71,7 @@ def launch_gui_dialog(exe_file: str) -> int:
             win = Adw.ApplicationWindow(application=self, title="Windows App Runner")
             win.add_css_class("pee-app-window")
             win.set_default_size(460, 380)
-            apply_css(win.get_display(), str(settings.get("home", {}).get("accent_color", "#89b4fa")))
+            apply_css(win.get_display(), resolve_theme_accent(settings))
 
             tb = Adw.ToolbarView()
             hdr = Adw.HeaderBar()

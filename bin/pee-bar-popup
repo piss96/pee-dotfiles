@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Launch compact Matugen-synced Waybar module popups (wifi, bluetooth, sound, battery, sysmon, notifications)."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.ui.bar_popups import VALID_PANELS, launch_bar_popup
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="pee-dotfiles Waybar Popup Panel")
+    parser.add_argument("panel", choices=list(VALID_PANELS), default="sysmon", nargs="?")
+    args = parser.parse_args()
+    return launch_bar_popup(args.panel)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

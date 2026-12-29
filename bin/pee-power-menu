@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
 from pee.settings import load_settings
 from pee.ui.layer_shell import is_layer_shell_available, load_layer_shell, spawn_detached
-from pee.ui.theme import apply_css
+from pee.ui.theme import apply_css, resolve_theme_accent
 
 
 def main() -> int:
@@ -30,7 +30,7 @@ def main() -> int:
         return 1
 
     settings = load_settings()
-    accent = str(settings.get("home", {}).get("accent_color", "#89b4fa"))
+    accent = resolve_theme_accent(settings)
 
     actions: list[tuple[str, str, str, list[str], str]] = [
         ("Lock", "L", "system-lock-screen-symbolic", ["hyprlock"], ""),

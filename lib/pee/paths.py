@@ -48,6 +48,7 @@ REPO_DIR = get_repo_dir()
 # User configuration & state directories (never overwritten by git pull)
 PEE_CONFIG_DIR = XDG_CONFIG_HOME / "pee-dotfiles"
 SETTINGS_FILE = PEE_CONFIG_DIR / "settings.json"
+MATUGEN_COLORS_FILE = PEE_CONFIG_DIR / "matugen-colors.json"
 AVATAR_FILE = PEE_CONFIG_DIR / "avatar.png"
 FACE_FILE = HOME / ".face"
 
@@ -92,6 +93,7 @@ RECORDING_FILE_TRACKER = RUNTIME_DIR / "recording.target"
 WALLPAPER_ENGINE_PID_FILE = RUNTIME_DIR / "wallpaper-engine.pid"
 DOCK_PID_FILE = RUNTIME_DIR / "dock.pid"
 WAYBAR_AUTOHIDE_PID_FILE = RUNTIME_DIR / "waybar-autohide.pid"
+BAR_POPUP_PID_FILE = RUNTIME_DIR / "bar-popup.pid"
 
 
 def ensure_dirs() -> None:

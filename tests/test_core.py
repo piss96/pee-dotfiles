@@ -74,10 +74,10 @@ class TestPeeDotfilesCore(unittest.TestCase):
             settings = get_default_settings()
             from pee.settings import get_unused_waybar_modules
 
-            # Verify Kitty is transparent by default and blur/opacity defaults are generated
-            self.assertAlmostEqual(settings["home"]["kitty_opacity"], 0.82)
+            # Verify Kitty is 80% transparent by default and blur/opacity defaults are generated
+            self.assertAlmostEqual(settings["home"]["kitty_opacity"], 0.80)
             kitty_def = gen.generate_kitty_overrides(settings).read_text(encoding="utf-8")
-            self.assertIn("background_opacity 0.82", kitty_def)
+            self.assertIn("background_opacity 0.80", kitty_def)
             self.assertIn("background_blur 1", kitty_def)
 
             # Verify custom blur, opacity, VFR, animations & accent sync in Hyprland look + Kitty overrides
@@ -681,6 +681,9 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         # 4. Compact Caelestia Waybar + 1:1 Global Scaling + Smaller Launcher/Dock/SwayNC/Dialogs
         self.assertEqual(s["screen"]["default_scale"], "1")
         self.assertEqual(s["home"]["ui_font_size"], 9)
+        self.assertAlmostEqual(s["home"]["kitty_opacity"], 0.80)
+        self.assertAlmostEqual(s["home"]["window_active_opacity"], 1.00)
+        self.assertAlmostEqual(s["home"]["window_inactive_opacity"], 1.00)
         self.assertEqual(s["waybar"]["height"], 26)
         self.assertEqual(s["waybar"]["width"], 34)
         self.assertAlmostEqual(s["waybar"]["transparency"], 0.78)
@@ -689,7 +692,8 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertEqual(s["launcher"]["width"], 460)
         self.assertEqual(s["launcher"]["height"], 340)
         self.assertEqual(s["dock"]["icon_size"], 36)
-        self.assertEqual(s["launcher"]["position"], "center")
+        self.assertEqual(s["launcher"]["position"], "top-center")
+        self.assertEqual(s["notifications"]["position"], "top-center")
         self.assertEqual(
             [p[0] for p in LAUNCHER_POSITIONS],
             ["center", "top-center", "bottom-center", "left-center", "right-center"],
@@ -933,6 +937,126 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         for rev_mod in ("windows_apps.py", "software.py"):
             txt = (REPO_ROOT / "lib" / "pee" / "ui" / "pages" / rev_mod).read_text(encoding="utf-8")
             self.assertIn("log_rev.set_reveal_child(False)", txt, f"Expected hidden-by-default log drawer in {rev_mod}")
+
+    def test_matugen_sync_waybar_startup_and_popups(self) -> None:
+        import pee.generators as gen
+        import pee.ui.theme as theme_mod
+        from pee.settings import get_default_settings, load_settings
+        from pee.ui.bar_popups import (
+            VALID_PANELS,
+            read_battery_info,
+            read_cpu_stat_sample,
+            read_gpu_info,
+            read_memory_info,
+            read_top_processes,
+        )
+
+        # 1. Matugen templates: pee-colors.json & full 16-color Kitty palette (normal text = primary)
+        mat_cfg = (REPO_ROOT / "config" / "matugen" / "config.toml").read_text(encoding="utf-8")
+        self.assertIn("[templates.pee_colors]", mat_cfg)
+        self.assertTrue((REPO_ROOT / "config" / "matugen" / "templates" / "pee-colors.json").is_file())
+        mat_kitty = (REPO_ROOT / "config" / "matugen" / "templates" / "kitty.conf").read_text(encoding="utf-8")
+        self.assertIn("foreground              {{colors.primary.default.hex}}", mat_kitty)
+        for c_idx in range(16):
+            self.assertIn(f"color{c_idx} ", mat_kitty)
+
+        # 2. Matugen live accent resolution (JSON primary + Waybar CSS fallback + manual override)
+        orig_paths = (theme_mod.MATUGEN_COLORS_FILE, theme_mod.WAYBAR_DIR, theme_mod.HYPR_CONF_D)
+        try:
+            theme_mod.MATUGEN_COLORS_FILE = self.tmp_path / "matugen-colors.json"
+            theme_mod.WAYBAR_DIR = self.tmp_path / "waybar"
+            theme_mod.HYPR_CONF_D = self.tmp_path / "hypr"
+            theme_mod.WAYBAR_DIR.mkdir(parents=True, exist_ok=True)
+            theme_mod.HYPR_CONF_D.mkdir(parents=True, exist_ok=True)
+
+            s = get_default_settings()
+            s["home"]["auto_theme_matugen"] = True
+            s["home"]["accent_color"] = "#89b4fa"
+
+            # Fallback from Waybar colors-matugen.css when matugen-colors.json absent
+            (theme_mod.WAYBAR_DIR / "colors-matugen.css").write_text("@define-color pee_accent #f2a2c6;\n", encoding="utf-8")
+            self.assertEqual(theme_mod.resolve_theme_accent(s), "#f2a2c6")
+
+            # Primary JSON wins when present
+            theme_mod.MATUGEN_COLORS_FILE.write_text(json.dumps({"primary": "#e898b8"}), encoding="utf-8")
+            self.assertEqual(theme_mod.resolve_theme_accent(s), "#e898b8")
+
+            # Turning Auto-Theme OFF falls back cleanly to manual accent_color
+            s["home"]["auto_theme_matugen"] = False
+            self.assertEqual(theme_mod.resolve_theme_accent(s), "#89b4fa")
+        finally:
+            theme_mod.MATUGEN_COLORS_FILE, theme_mod.WAYBAR_DIR, theme_mod.HYPR_CONF_D = orig_paths
+
+        # 3. Schema v1 -> v2 migration updates untouched legacy defaults while keeping custom user values
+        v1_file = self.tmp_path / "v1-settings.json"
+        v1_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "home": {
+                        "kitty_opacity": 0.82,
+                        "window_active_opacity": 0.96,
+                        "window_inactive_opacity": 0.90,
+                        "accent_color": "#cba6f7",
+                    },
+                    "waybar": {"height": 28},
+                    "launcher": {"position": "center"},
+                    "notifications": {"position": "top-right"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        migrated = load_settings(v1_file)
+        self.assertEqual(migrated["schema_version"], 2)
+        self.assertAlmostEqual(migrated["home"]["kitty_opacity"], 0.80)
+        self.assertAlmostEqual(migrated["home"]["window_active_opacity"], 1.00)
+        self.assertAlmostEqual(migrated["home"]["window_inactive_opacity"], 1.00)
+        self.assertEqual(migrated["home"]["accent_color"], "#cba6f7")
+        self.assertEqual(migrated["waybar"]["height"], 26)
+        self.assertEqual(migrated["launcher"]["position"], "top-center")
+        self.assertEqual(migrated["notifications"]["position"], "top-center")
+
+        # 4. Flat sidebar buttons (zero grey button boxes) & Waybar startup helper
+        app_src = (REPO_ROOT / "lib" / "pee" / "ui" / "settings_app.py").read_text(encoding="utf-8")
+        self.assertIn('cat_btn.add_css_class("flat")', app_src)
+        self.assertIn('search_toggle.add_css_class("flat")', app_src)
+        self.assertIn('about_btn.add_css_class("flat")', app_src)
+        self.assertIn("resolve_theme_accent", app_src)
+
+        wb_start = REPO_ROOT / "bin" / "pee-waybar-start"
+        self.assertTrue(wb_start.is_file())
+        res = subprocess.run(["bash", "-n", str(wb_start)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        autostart_src = (REPO_ROOT / "config" / "hypr" / "lua" / "autostart.lua").read_text(encoding="utf-8")
+        self.assertIn('hl.exec_cmd("pee-waybar-start")', autostart_src)
+        self.assertNotIn("Inter 10", autostart_src)
+
+        # 5. Waybar modules wired cleanly to pee-bar-popup (CPU/GPU/RAM share sysmon) & 26 px bar height
+        self.assertEqual(VALID_PANELS, ("wifi", "bluetooth", "sound", "battery", "sysmon", "notifications"))
+        orig_wb = gen.WAYBAR_DIR
+        try:
+            gen.WAYBAR_DIR = self.tmp_path / "wb_pop"
+            wb_cfg, _wb_css = gen.generate_waybar(get_default_settings())
+            wb_data = json.loads(wb_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(wb_data["height"], 26)
+            self.assertEqual(wb_data["network"]["on-click"], "pee-bar-popup wifi")
+            self.assertEqual(wb_data["bluetooth"]["on-click"], "pee-bar-popup bluetooth")
+            self.assertEqual(wb_data["wireplumber"]["on-click"], "pee-bar-popup sound")
+            self.assertEqual(wb_data["battery"]["on-click"], "pee-bar-popup battery")
+            self.assertEqual(wb_data["custom/cpupower"]["on-click"], "pee-bar-popup battery")
+            self.assertEqual(wb_data["cpu"]["on-click"], "pee-bar-popup sysmon")
+            self.assertEqual(wb_data["memory"]["on-click"], "pee-bar-popup sysmon")
+            self.assertEqual(wb_data["custom/gpu"]["on-click"], "pee-bar-popup sysmon")
+            self.assertEqual(wb_data["custom/notification"]["on-click"], "pee-bar-popup notifications")
+        finally:
+            gen.WAYBAR_DIR = orig_wb
+
+        # 6. Popup system readers work safely in headless environments
+        self.assertIn("percent", read_battery_info())
+        self.assertIn("ram_pct", read_memory_info())
+        self.assertIn("available", read_gpu_info())
+        self.assertEqual(len(read_cpu_stat_sample()), 2)
+        self.assertIsInstance(read_top_processes(3), list)
 
 
 if __name__ == "__main__":

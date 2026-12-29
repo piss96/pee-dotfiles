@@ -9,10 +9,11 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE")
     hl.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE")
 
-    -- Ensure crisp dark GTK theme, Papirus-Dark icons, and Inter typography across all portals & GTK apps
+    -- Ensure crisp dark GTK theme, Papirus-Dark icons, and compact typography across all portals & GTK apps
     hl.exec_cmd("gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' 2>/dev/null || true")
     hl.exec_cmd("gsettings set org.gnome.desktop.interface icon-theme 'Papirus-Dark' 2>/dev/null || true")
-    hl.exec_cmd("gsettings set org.gnome.desktop.interface font-name 'Inter 10' 2>/dev/null || true")
+    hl.exec_cmd("gsettings set org.gnome.desktop.interface cursor-size 20 2>/dev/null || true")
+    hl.exec_cmd("gsettings set org.gnome.desktop.interface text-scaling-factor 1.0 2>/dev/null || true")
 
     -- Input Method (Vietnamese Telex + English)
     hl.exec_cmd("fcitx5 -d --replace")
@@ -24,8 +25,8 @@ hl.on("hyprland.start", function()
     -- Notifications (SwayNC)
     hl.exec_cmd("swaync")
 
-    -- Status Bar (Waybar) + optional autohide edge sensor (wait briefly for D-Bus env)
-    hl.exec_cmd("bash -lc 'sleep 0.4; pgrep -x waybar >/dev/null || waybar >/tmp/pee-waybar.log 2>&1'")
+    -- Status Bar (Waybar) via monitor-aware launcher + optional autohide edge sensor
+    hl.exec_cmd("pee-waybar-start")
     hl.exec_cmd("pee-waybar-autohide --if-enabled")
 
     -- Wallpaper daemon (awww/swww + Steam Wallpaper Engine) & IPC auto-pause watcher

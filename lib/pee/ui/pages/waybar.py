@@ -211,7 +211,7 @@ def build_waybar_page(
     style_group.add(
         make_slider_row(
             "Bar Height",
-            "Slim default is 26 px (28 px with stacked weather)",
+            "Slim default is 26 px",
             22,
             44,
             1,

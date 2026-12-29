@@ -2,9 +2,96 @@
 
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
 from typing import Any
 
+from ..paths import HYPR_CONF_D, MATUGEN_COLORS_FILE, WAYBAR_DIR
+
 _DISPLAY_PROVIDERS: dict[int, Any] = {}
+_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _valid_hex(val: object) -> str | None:
+    s = str(val or "").strip()
+    if _HEX_RE.match(s):
+        return s.lower()
+    return None
+
+
+def load_matugen_palette() -> dict[str, str]:
+    """Read live Matugen Material 3 colors from matugen-colors.json (with waybar/hypr fallbacks)."""
+    palette: dict[str, str] = {}
+
+    # 1. Primary source: ~/.config/pee-dotfiles/matugen-colors.json
+    try:
+        if MATUGEN_COLORS_FILE.is_file():
+            raw = json.loads(MATUGEN_COLORS_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    hx = _valid_hex(v)
+                    if hx:
+                        palette[str(k)] = hx
+    except Exception:
+        pass
+
+    # 2. Fallback: parse @define-color pee_* tokens from ~/.config/waybar/colors-matugen.css
+    if "primary" not in palette:
+        wb_css = WAYBAR_DIR / "colors-matugen.css"
+        try:
+            if wb_css.is_file():
+                txt = wb_css.read_text(encoding="utf-8", errors="ignore")
+                mapping = {
+                    "pee_accent": "primary",
+                    "pee_accent_dark": "on_primary",
+                    "pee_secondary": "secondary",
+                    "pee_tertiary": "tertiary",
+                    "pee_surface": "surface",
+                    "pee_surface_container": "surface_container",
+                    "pee_surface_high": "surface_container_high",
+                    "pee_on_surface": "on_surface",
+                }
+                for css_key, pal_key in mapping.items():
+                    m = re.search(rf"@define-color\s+{css_key}\s+(#[0-9a-fA-F]{{6}})\s*;", txt)
+                    if m and pal_key not in palette:
+                        palette[pal_key] = m.group(1).lower()
+        except Exception:
+            pass
+
+    # 3. Secondary fallback: parse active border color from ~/.config/hypr/lua/colors-matugen.lua
+    if "primary" not in palette:
+        hl_lua = HYPR_CONF_D / "colors-matugen.lua"
+        try:
+            if hl_lua.is_file():
+                txt = hl_lua.read_text(encoding="utf-8", errors="ignore")
+                m = re.search(r"rgba\(([0-9a-fA-F]{6})[0-9a-fA-F]{2}\)", txt)
+                if m:
+                    palette["primary"] = f"#{m.group(1).lower()}"
+        except Exception:
+            pass
+
+    return palette
+
+
+def resolve_theme_accent(settings: dict[str, Any] | None = None) -> str:
+    """Return the active UI accent hex: Matugen primary when auto-theme is ON, else manual accent_color."""
+    if settings is None:
+        try:
+            from ..settings import load_settings
+
+            settings = load_settings()
+        except Exception:
+            settings = {}
+
+    home = settings.get("home", {}) if isinstance(settings, dict) else {}
+    if bool(home.get("auto_theme_matugen", True)):
+        pal = load_matugen_palette()
+        if "primary" in pal:
+            return pal["primary"]
+
+    manual = _valid_hex(home.get("accent_color"))
+    return manual or "#89b4fa"
 
 
 def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -18,7 +105,7 @@ def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
 
 
 def build_css(accent_hex: str = "#89b4fa") -> str:
-    """Build crisp matte-obsidian GTK4 CSS inspired by ilyamiro/serpantinum with live accent tinting."""
+    """Build crisp matte-obsidian GTK4 CSS inspired by ilyamiro/serpantinum with live accent/Matugen tinting."""
     r, g, b = _hex_to_rgb(accent_hex)
     accent = f"#{r:02x}{g:02x}{b:02x}"
     acc_10 = f"rgba({r}, {g}, {b}, 0.10)"
@@ -30,6 +117,9 @@ def build_css(accent_hex: str = "#89b4fa") -> str:
 
     return f"""
 /* ── Explicit Dark Palette Tokens (guards against light-mode & grey sidebar fallback) */
+@define-color accent_bg_color {accent};
+@define-color accent_color {accent};
+@define-color accent_fg_color #111116;
 @define-color window_bg_color #0f1015;
 @define-color window_fg_color #eceef4;
 @define-color view_bg_color #0f1015;
@@ -61,6 +151,27 @@ window.pee-app-window:backdrop {{
     font-size: 12px;
 }}
 
+/* ── Sleek Thin Scrollbars (no thick bright scrollbar bars) ───────────────── */
+window.pee-app-window scrollbar,
+.bar-popup-card scrollbar {{
+    background-color: transparent;
+    border: none;
+}}
+
+window.pee-app-window scrollbar slider,
+.bar-popup-card scrollbar slider {{
+    min-width: 4px;
+    min-height: 24px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.14);
+    margin: 2px;
+}}
+
+window.pee-app-window scrollbar slider:hover,
+.bar-popup-card scrollbar slider:hover {{
+    background-color: {acc_52};
+}}
+
 /* ── Transparent Layer-Shell Overlay Windows (NEVER opaque!) ──────────────── */
 window.dock-window,
 window.dock-window.background,
@@ -69,7 +180,9 @@ window.wp-selector-window.background,
 window.launcher-overlay-window,
 window.launcher-overlay-window.background,
 window.power-overlay-window,
-window.power-overlay-window.background {{
+window.power-overlay-window.background,
+window.bar-popup-window,
+window.bar-popup-window.background {{
     background-color: transparent;
     background-image: none;
     box-shadow: none;
@@ -117,7 +230,7 @@ window.pee-app-window preferencesgroup > box > box > label.description {{
     font-size: 11px;
 }}
 
-/* ── Seamless Minimalist Sidebar (zero grey background behind section selector) */
+/* ── Seamless Minimalist Sidebar (zero grey background or button boxes) ───── */
 window.pee-app-window navigation-split-view,
 window.pee-app-window navigation-split-view > .sidebar-pane,
 window.pee-app-window navigation-split-view > .sidebar-pane:backdrop,
@@ -156,9 +269,13 @@ window.pee-app-window .pee-sidebar-search:focus-within {{
     box-shadow: 0 0 0 2px {acc_16};
 }}
 
+window.pee-app-window button.pee-sidebar-search-btn,
+window.pee-app-window togglebutton.pee-sidebar-search-btn,
 window.pee-app-window .pee-sidebar-search-btn {{
     background-color: transparent;
+    background-image: none;
     border: none;
+    box-shadow: none;
     border-radius: 8px;
     min-width: 28px;
     min-height: 28px;
@@ -167,9 +284,11 @@ window.pee-app-window .pee-sidebar-search-btn {{
     transition: background-color 130ms ease, color 130ms ease;
 }}
 
-window.pee-app-window .pee-sidebar-search-btn:hover,
-window.pee-app-window .pee-sidebar-search-btn:checked {{
-    background-color: rgba(255, 255, 255, 0.07);
+window.pee-app-window button.pee-sidebar-search-btn:hover,
+window.pee-app-window button.pee-sidebar-search-btn:checked,
+window.pee-app-window togglebutton.pee-sidebar-search-btn:hover,
+window.pee-app-window togglebutton.pee-sidebar-search-btn:checked {{
+    background-color: {acc_16};
     color: {accent};
 }}
 
@@ -181,6 +300,7 @@ window.pee-app-window .navigation-sidebar {{
 }}
 
 window.pee-app-window .navigation-sidebar row {{
+    background-color: transparent;
     border-radius: 9px;
     margin: 1px 0;
     padding: 1px 4px;
@@ -213,8 +333,11 @@ window.pee-app-window .navigation-sidebar row.pee-sidebar-cat:hover {{
     color: #7c839a;
 }}
 
+window.pee-app-window button.pee-sidebar-cat-btn,
+window.pee-app-window button.pee-sidebar-cat-btn.flat,
 window.pee-app-window .pee-sidebar-cat-btn {{
     background-color: transparent;
+    background-image: none;
     border: none;
     border-radius: 7px;
     padding: 3px 8px;
@@ -224,8 +347,9 @@ window.pee-app-window .pee-sidebar-cat-btn {{
     box-shadow: none;
 }}
 
-window.pee-app-window .pee-sidebar-cat-btn:hover {{
-    background-color: rgba(255, 255, 255, 0.035);
+window.pee-app-window button.pee-sidebar-cat-btn:hover,
+window.pee-app-window button.pee-sidebar-cat-btn.flat:hover {{
+    background-color: rgba(255, 255, 255, 0.04);
     color: #dce1ef;
 }}
 
@@ -249,9 +373,13 @@ window.pee-app-window .pee-sidebar-footer {{
     background-color: transparent;
 }}
 
+window.pee-app-window button.pee-sidebar-footer-btn,
+window.pee-app-window button.pee-sidebar-footer-btn.flat,
 window.pee-app-window .pee-sidebar-footer-btn {{
     background-color: transparent;
+    background-image: none;
     border: none;
+    box-shadow: none;
     border-radius: 9px;
     padding: 6px 9px;
     color: #9da4b8;
@@ -259,15 +387,21 @@ window.pee-app-window .pee-sidebar-footer-btn {{
     transition: background-color 130ms ease, color 130ms ease;
 }}
 
-window.pee-app-window .pee-sidebar-footer-btn:hover {{
+window.pee-app-window button.pee-sidebar-footer-btn:hover,
+window.pee-app-window button.pee-sidebar-footer-btn.flat:hover {{
     background-color: rgba(255, 255, 255, 0.05);
     color: #ffffff;
 }}
 
-window.pee-app-window .pee-sidebar-footer-btn.pee-footer-active {{
+window.pee-app-window button.pee-sidebar-footer-btn.pee-footer-active,
+window.pee-app-window button.pee-sidebar-footer-btn.flat.pee-footer-active {{
     background-color: {acc_16};
     color: #ffffff;
     font-weight: 600;
+}}
+
+window.pee-app-window button.pee-sidebar-footer-btn.pee-footer-active image {{
+    color: {accent};
 }}
 
 window.pee-app-window switch:checked {{
@@ -968,6 +1102,146 @@ window.pee-app-window button.pee-apply-idle:hover {{
     border-color: rgba(203, 166, 247, 0.58);
     color: #e4d0fc;
 }}
+
+/* ── Compact Waybar Module Popup Panels (Wi-Fi / BT / Sound / Battery / Sysmon / Notif) */
+.bar-popup-backdrop {{
+    background-color: transparent;
+}}
+
+.bar-popup-card {{
+    background-color: rgba(15, 16, 21, 0.94);
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 16px;
+    padding: 12px 14px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.56);
+    color: #eceef4;
+    font-size: 12px;
+}}
+
+.bar-popup-title {{
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #f4f6fc;
+}}
+
+.bar-popup-sub {{
+    font-size: 10.5px;
+    color: #8f96ad;
+}}
+
+.bar-popup-section {{
+    background-color: #171821;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 12px;
+    padding: 9px 11px;
+}}
+
+.bar-popup-list {{
+    background-color: transparent;
+}}
+
+.bar-popup-list > row {{
+    background-color: transparent;
+    border-radius: 9px;
+    padding: 5px 8px;
+    margin: 1px 0;
+    transition: background-color 120ms ease;
+}}
+
+.bar-popup-list > row:hover {{
+    background-color: rgba(255, 255, 255, 0.06);
+}}
+
+.bar-popup-item-active {{
+    background-color: {acc_16};
+    border: 1px solid {acc_32};
+}}
+
+.bar-popup-icon-btn {{
+    background-color: rgba(255, 255, 255, 0.06);
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 8px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0 6px;
+    color: #d6dceb;
+    box-shadow: none;
+    transition: all 130ms ease;
+}}
+
+.bar-popup-icon-btn:hover {{
+    background-color: {acc_22};
+    border-color: {acc_52};
+    color: #ffffff;
+}}
+
+.bar-popup-action-tile {{
+    background-color: #1b1c26;
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 11px;
+    padding: 8px 6px;
+    color: #e6eaf5;
+    font-size: 11px;
+    font-weight: 600;
+    box-shadow: none;
+    transition: all 130ms ease;
+}}
+
+.bar-popup-action-tile:hover {{
+    background-color: {acc_16};
+    border-color: {acc_52};
+    color: #ffffff;
+}}
+
+.bar-popup-action-danger:hover {{
+    background-color: rgba(243, 139, 168, 0.22);
+    border-color: rgba(243, 139, 168, 0.58);
+    color: #ffd5e0;
+}}
+
+.bar-popup-entry {{
+    background-color: #111218;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 8px;
+    padding: 4px 9px;
+    color: #ffffff;
+}}
+
+.bar-popup-entry:focus-within {{
+    border-color: {acc_52};
+}}
+
+.bar-popup-pill {{
+    background-color: {acc_16};
+    color: {accent};
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 10px;
+    font-weight: 700;
+}}
+
+.bar-popup-scale trough {{
+    min-height: 5px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.10);
+}}
+
+.bar-popup-scale highlight {{
+    min-height: 5px;
+    border-radius: 999px;
+    background-color: {accent};
+}}
+
+.bar-popup-scale slider {{
+    min-width: 14px;
+    min-height: 14px;
+    border-radius: 999px;
+    background-color: #f4f6fc;
+    border: 2px solid {accent};
+}}
 """
 
 
@@ -1003,12 +1277,7 @@ def apply_css(display: object, accent_hex: str | None = None) -> None:
             pass
 
     if accent_hex is None:
-        try:
-            from ..settings import load_settings
-
-            accent_hex = str(load_settings().get("home", {}).get("accent_color", "#89b4fa"))
-        except Exception:
-            accent_hex = "#89b4fa"
+        accent_hex = resolve_theme_accent()
 
     key = id(display)
     provider = _DISPLAY_PROVIDERS.get(key)

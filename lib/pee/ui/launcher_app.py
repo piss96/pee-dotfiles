@@ -345,7 +345,7 @@ def pin_entry_to_dock(entry: LauncherEntry) -> None:
 
 def launch_launcher(initial_tab: str | None = None) -> int:
     from .layer_shell import is_layer_shell_available, load_layer_shell
-    from .theme import apply_css, load_css, resolve_icon_name
+    from .theme import apply_css, load_css, resolve_icon_name, resolve_theme_accent
 
     Gtk4LayerShell = load_layer_shell()
 
@@ -405,10 +405,10 @@ def launch_launcher(initial_tab: str | None = None) -> int:
                 return
 
             ln = self.settings.get("launcher", {})
-            accent = str(self.settings.get("home", {}).get("accent_color", "#89b4fa"))
+            accent = resolve_theme_accent(self.settings)
             card_w = max(340, int(ln.get("width", 460)))
             card_h = max(260, int(ln.get("height", 340)))
-            ln_pos = str(ln.get("position", "center"))
+            ln_pos = str(ln.get("position", "top-center"))
             ln_alpha = max(0.55, min(0.98, float(ln.get("transparency", 0.92))))
 
             pos_layout: dict[str, tuple[Any, Any, tuple[int, int, int, int], Any]] = {

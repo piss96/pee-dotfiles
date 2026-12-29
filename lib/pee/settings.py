@@ -147,7 +147,7 @@ def _default_sound_path(filename: str) -> str:
 def get_default_settings() -> dict[str, Any]:
     """Return a fresh deep copy of default settings."""
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "home": {
             "avatar_path": "",
             "timezone": "Asia/Ho_Chi_Minh",
@@ -165,9 +165,9 @@ def get_default_settings() -> dict[str, Any]:
             "blur_size": 8,
             "blur_passes": 3,
             "blur_vibrancy": 0.24,
-            "kitty_opacity": 0.82,
-            "window_active_opacity": 0.96,
-            "window_inactive_opacity": 0.90,
+            "kitty_opacity": 0.80,
+            "window_active_opacity": 1.00,
+            "window_inactive_opacity": 1.00,
             "corner_rounding": 6,
             "border_size": 1,
             "smart_gaps": False,
@@ -285,7 +285,7 @@ def get_default_settings() -> dict[str, Any]:
         },
         "launcher": {
             "default_tab": "applications",  # applications | history | clipboard
-            "position": "center",  # center | top-center | bottom-center | left-center | right-center
+            "position": "top-center",  # center | top-center | bottom-center | left-center | right-center
             "show_applications": True,
             "show_history": True,
             "show_clipboard": True,
@@ -302,7 +302,7 @@ def get_default_settings() -> dict[str, Any]:
             "max_clipboard_items": 60,
         },
         "notifications": {
-            "position": "top-right",
+            "position": "top-center",
             "timeout_seconds": 5,
             "dnd_mode": "off",  # off | dnd | sleep | disabled
             "sleep_start": "23:00",
@@ -376,6 +376,7 @@ def load_settings(path: Path | None = None) -> dict[str, Any]:
             user_data = json.load(fh)
         if not isinstance(user_data, dict):
             return defaults
+        old_ver = int(user_data.get("schema_version", 1) or 1)
         merged = _deep_merge(defaults, user_data)
         # Auto-migrate removed power-profiles-daemon Waybar module to cpupower
         wb = merged.get("waybar")
@@ -389,6 +390,27 @@ def load_settings(path: Path | None = None) -> dict[str, Any]:
                         if nm not in migrated:
                             migrated.append(nm)
                     wb[zone_key] = migrated
+
+        # One-time schema v1 -> v2 migration for untouched legacy defaults
+        if old_ver < 2:
+            hm = merged.get("home")
+            if isinstance(hm, dict):
+                if hm.get("kitty_opacity") == 0.82:
+                    hm["kitty_opacity"] = 0.80
+                if hm.get("window_active_opacity") == 0.96:
+                    hm["window_active_opacity"] = 1.00
+                if hm.get("window_inactive_opacity") == 0.90:
+                    hm["window_inactive_opacity"] = 1.00
+            if isinstance(wb, dict) and wb.get("height") == 28:
+                wb["height"] = 26
+            ln = merged.get("launcher")
+            if isinstance(ln, dict) and ln.get("position") == "center":
+                ln["position"] = "top-center"
+            nf = merged.get("notifications")
+            if isinstance(nf, dict) and nf.get("position") == "top-right":
+                nf["position"] = "top-center"
+            merged["schema_version"] = 2
+
         return merged
     except (OSError, json.JSONDecodeError):
         return defaults

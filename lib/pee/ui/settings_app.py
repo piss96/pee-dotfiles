@@ -8,7 +8,7 @@ import gi  # type: ignore
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gtk  # type: ignore
+from gi.repository import Adw, Gdk, GLib, Gtk  # type: ignore
 
 from .. import __version__
 from ..generators import apply_all
@@ -27,7 +27,7 @@ from .pages.tray import build_tray_page
 from .pages.wallpaper import build_wallpaper_page
 from .pages.waybar import build_waybar_page
 from .pages.windows_apps import build_windows_apps_page
-from .theme import apply_css
+from .theme import apply_css, resolve_theme_accent
 
 
 TOP_SECTION: tuple[str, str, str, str] = (
@@ -100,11 +100,25 @@ class PeeSettingsApp(Adw.Application):
         win = Adw.ApplicationWindow(application=self, title="pee-dotfiles Settings")
         win.add_css_class("pee-app-window")
         win.set_default_size(880, 600)
-        accent = str(self.settings.get("home", {}).get("accent_color", "#89b4fa"))
-        apply_css(win.get_display(), accent)
+        cur_accent = [resolve_theme_accent(self.settings)]
+        apply_css(win.get_display(), cur_accent[0])
 
         def preview_accent(hex_val: str) -> None:
+            cur_accent[0] = hex_val
             apply_css(win.get_display(), hex_val)
+
+        # Live-sync Settings accent automatically whenever Matugen updates colors on wallpaper change
+        def _poll_matugen_accent() -> bool:
+            if not win.get_visible():
+                return False
+            if self.settings.get("home", {}).get("auto_theme_matugen", True):
+                fresh = resolve_theme_accent(self.settings)
+                if fresh != cur_accent[0]:
+                    preview_accent(fresh)
+            return True
+
+        matugen_timer_id = GLib.timeout_add(1500, _poll_matugen_accent)
+        win.connect("close-request", lambda *_: (GLib.source_remove(matugen_timer_id) if matugen_timer_id else None, False)[1])
 
         toast_overlay = Adw.ToastOverlay()
 
@@ -135,7 +149,7 @@ class PeeSettingsApp(Adw.Application):
         def do_apply() -> None:
             save_settings(self.settings)
             apply_all(self.settings, reload_services=True)
-            preview_accent(str(self.settings.get("home", {}).get("accent_color", "#89b4fa")))
+            preview_accent(resolve_theme_accent(self.settings))
             self.dirty = False
             status_lbl.set_visible(False)
             apply_btn.remove_css_class("suggested-action")
@@ -164,6 +178,7 @@ class PeeSettingsApp(Adw.Application):
         sidebar_hdr.pack_start(brand_lbl)
 
         search_toggle = Gtk.ToggleButton(icon_name="system-search-symbolic", tooltip_text="Search settings (Ctrl+F)")
+        search_toggle.add_css_class("flat")
         search_toggle.add_css_class("pee-sidebar-search-btn")
         search_toggle.set_valign(Gtk.Align.CENTER)
         sidebar_hdr.pack_end(search_toggle)
@@ -227,6 +242,7 @@ class PeeSettingsApp(Adw.Application):
             cat_row.add_css_class("pee-sidebar-cat")
 
             cat_btn = Gtk.Button()
+            cat_btn.add_css_class("flat")
             cat_btn.add_css_class("pee-sidebar-cat-btn")
             cat_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             g_ico = Gtk.Image.new_from_icon_name(grp_icon)
@@ -268,6 +284,7 @@ class PeeSettingsApp(Adw.Application):
         footer_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         footer_box.add_css_class("pee-sidebar-footer")
         about_btn = Gtk.Button()
+        about_btn.add_css_class("flat")
         about_btn.add_css_class("pee-sidebar-footer-btn")
         ab_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         ab_ico = Gtk.Image.new_from_icon_name(FOOTER_SECTION[2])
@@ -331,6 +348,7 @@ class PeeSettingsApp(Adw.Application):
         win.add_controller(key_ctrl)
 
         sidebar_scroll = Gtk.ScrolledWindow()
+        sidebar_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         sidebar_scroll.set_vexpand(True)
         sidebar_scroll.set_child(sidebar_list)
         sidebar_body.append(sidebar_scroll)
