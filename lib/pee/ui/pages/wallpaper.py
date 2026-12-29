@@ -313,19 +313,28 @@ def build_wallpaper_page(
         ),
     )
 
-    pause_group.add(
-        make_slider_row(
-            "Stop Delay",
-            "Grace time before freezing after switching apps",
-            0,
-            15,
-            1,
-            int(live.get("stop_delay_seconds", 2)),
-            lambda v: (live.__setitem__("stop_delay_seconds", int(round(v))), mark_dirty()),
-            fmt=lambda v: f"{int(round(v))} s",
-            icon_name="alarm-symbolic",
-        )
+    delay_presets = [("1", "1 ms"), ("50", "50 ms"), ("250", "250 ms"), ("1000", "1 s"), ("3000", "3 s")]
+    raw_ms = live.get("stop_delay_ms")
+    if raw_ms is None:
+        raw_ms = int(round(float(live.get("stop_delay_seconds", 0.001)) * 1000))
+    cur_ms = int(raw_ms)
+    closest_key = min((int(k) for k, _ in delay_presets), key=lambda k: abs(k - cur_ms))
+
+    delay_row = Adw.ActionRow(
+        title="Stop Delay",
+        subtitle="Delay before freezing after switching to an app (default: 1 ms)",
     )
+    add_row_icon(delay_row, "alarm-symbolic")
+
+    def _on_delay_change(val: str) -> None:
+        ms = max(1, int(val))
+        live["stop_delay_ms"] = ms
+        live["stop_delay_seconds"] = ms / 1000.0
+        mark_dirty()
+
+    delay_seg = make_segmented_control(delay_presets, str(closest_key), _on_delay_change, compact=True)
+    delay_row.add_suffix(delay_seg)
+    pause_group.add(delay_row)
     pause_group.add(bat_rev)
     tab_live.add(pause_group)
 

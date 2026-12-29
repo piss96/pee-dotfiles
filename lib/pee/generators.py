@@ -1774,6 +1774,11 @@ def apply_all(settings: dict[str, Any], reload_services: bool = True) -> dict[st
     if dock_enabled and shutil.which("pee-dock"):
         _run_bg(["pee-dock"])
 
+    # Restart live wallpaper auto-pause watcher so updated delay/whitelist rules take effect cleanly
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("pee-wallpaper-watcher"):
+        _run_quiet(["pkill", "-f", "pee-wallpaper-watcher"])
+        _run_bg(["pee-wallpaper-watcher"])
+
     # Sync Nightlight
     if shutil.which("pee-nightlight"):
         _run_bg(["pee-nightlight", "sync"])

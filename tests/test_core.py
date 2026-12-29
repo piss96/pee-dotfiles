@@ -1007,7 +1007,7 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
             encoding="utf-8",
         )
         migrated = load_settings(v1_file)
-        self.assertEqual(migrated["schema_version"], 2)
+        self.assertEqual(migrated["schema_version"], 3)
         self.assertAlmostEqual(migrated["home"]["kitty_opacity"], 0.80)
         self.assertAlmostEqual(migrated["home"]["window_active_opacity"], 1.00)
         self.assertAlmostEqual(migrated["home"]["window_inactive_opacity"], 1.00)
@@ -1015,6 +1015,8 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertEqual(migrated["waybar"]["height"], 26)
         self.assertEqual(migrated["launcher"]["position"], "top-center")
         self.assertEqual(migrated["notifications"]["position"], "top-center")
+        self.assertEqual(migrated["wallpaper"]["live"]["stop_delay_ms"], 1)
+        self.assertAlmostEqual(migrated["wallpaper"]["live"]["stop_delay_seconds"], 0.001)
 
         # 4. Flat sidebar buttons (zero grey button boxes) & Waybar startup helper
         app_src = (REPO_ROOT / "lib" / "pee" / "ui" / "settings_app.py").read_text(encoding="utf-8")
@@ -1088,6 +1090,74 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertIn("available", read_gpu_info())
         self.assertEqual(len(read_cpu_stat_sample()), 2)
         self.assertIsInstance(read_top_processes(3), list)
+
+    def test_wallpaper_watcher_1ms_pause(self) -> None:
+        import socket as _sock
+        import threading as _threading
+        from unittest import mock
+        from pee.settings import get_default_settings, load_settings
+
+        # 1. Default stop delay is 1 ms (0.001 s) and v2 -> v3 preserves custom multi-second delays
+        defaults = get_default_settings()
+        self.assertEqual(defaults["schema_version"], 3)
+        self.assertEqual(defaults["wallpaper"]["live"]["stop_delay_ms"], 1)
+        self.assertAlmostEqual(defaults["wallpaper"]["live"]["stop_delay_seconds"], 0.001)
+
+        v2_legacy = self.tmp_path / "v2-legacy.json"
+        v2_legacy.write_text(json.dumps({"schema_version": 2, "wallpaper": {"live": {"stop_delay_seconds": 2}}}), encoding="utf-8")
+        mig_legacy = load_settings(v2_legacy)
+        self.assertEqual(mig_legacy["wallpaper"]["live"]["stop_delay_ms"], 1)
+        self.assertAlmostEqual(mig_legacy["wallpaper"]["live"]["stop_delay_seconds"], 0.001)
+
+        v2_custom = self.tmp_path / "v2-custom.json"
+        v2_custom.write_text(json.dumps({"schema_version": 2, "wallpaper": {"live": {"stop_delay_seconds": 5}}}), encoding="utf-8")
+        mig_custom = load_settings(v2_custom)
+        self.assertEqual(mig_custom["wallpaper"]["live"]["stop_delay_ms"], 5000)
+        self.assertAlmostEqual(mig_custom["wallpaper"]["live"]["stop_delay_seconds"], 5.0)
+
+        # 2. Load pee-wallpaper-watcher and test delay resolver, zero-IPC fast path & direct .socket.sock IPC
+        watcher_path = REPO_ROOT / "bin" / "pee-wallpaper-watcher"
+        loader = importlib.machinery.SourceFileLoader("pee_wp_watcher_mod", str(watcher_path))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        wm = importlib.util.module_from_spec(spec)
+        loader.exec_module(wm)
+
+        self.assertAlmostEqual(wm.resolve_stop_delay_seconds(defaults), 0.001)
+        self.assertAlmostEqual(wm.resolve_stop_delay_seconds({"wallpaper": {"live": {"stop_delay_ms": 50}}}), 0.05)
+        self.assertAlmostEqual(wm.resolve_stop_delay_seconds({"wallpaper": {"live": {"stop_delay_seconds": 3}}}), 3.0)
+
+        # Zero-IPC fast path pauses immediately on non-whitelisted activewindow hint without calling query_hypr_json
+        with mock.patch.object(wm, "query_hypr_json", side_effect=AssertionError("should not query IPC")):
+            want, reason = wm.should_pause_now(defaults, hint_active_class="firefox")
+            self.assertTrue(want)
+            self.assertEqual(reason, "focused_fast:firefox")
+
+        # Direct UNIX .socket.sock JSON query works cleanly with zero hyprctl subprocesses
+        sock_path = self.tmp_path / ".socket.sock"
+        def _mock_hypr_sock() -> None:
+            srv = _sock.socket(_sock.AF_UNIX, _sock.SOCK_STREAM)
+            srv.bind(str(sock_path))
+            srv.listen(1)
+            conn, _ = srv.accept()
+            with conn:
+                req = conn.recv(128).decode("utf-8")
+                if req == "j/activewindow":
+                    conn.sendall(json.dumps({"address": "0xabc", "class": "discord", "fullscreen": 0}).encode("utf-8"))
+            srv.close()
+
+        t = _threading.Thread(target=_mock_hypr_sock, daemon=True)
+        t.start()
+        for _ in range(40):
+            if sock_path.exists():
+                break
+            __import__("time").sleep(0.01)
+
+        with mock.patch.object(wm, "get_hypr_socket1", return_value=sock_path):
+            res = wm.query_hypr_json("activewindow")
+        t.join(timeout=2)
+        self.assertIsInstance(res, dict)
+        self.assertEqual(res["class"], "discord")
 
 
 if __name__ == "__main__":

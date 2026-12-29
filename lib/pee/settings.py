@@ -147,7 +147,7 @@ def _default_sound_path(filename: str) -> str:
 def get_default_settings() -> dict[str, Any]:
     """Return a fresh deep copy of default settings."""
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "home": {
             "avatar_path": "",
             "timezone": "Asia/Ho_Chi_Minh",
@@ -194,7 +194,8 @@ def get_default_settings() -> dict[str, Any]:
                 "pause_on_battery_below": True,
                 "battery_threshold": 25,
                 "pause_on_lock": True,
-                "stop_delay_seconds": 2,
+                "stop_delay_ms": 1,
+                "stop_delay_seconds": 0.001,
                 "whitelist": ["kitty", "foot", "alacritty", "waybar", "pee-dock"],
                 "fps": 30,
                 "playback_speed": 1.0,
@@ -410,6 +411,25 @@ def load_settings(path: Path | None = None) -> dict[str, Any]:
             if isinstance(nf, dict) and nf.get("position") == "top-right":
                 nf["position"] = "top-center"
             merged["schema_version"] = 2
+
+        # One-time schema v2 -> v3 migration: switch live wallpaper pause delay to 1 ms default
+        if old_ver < 3:
+            wp_user = user_data.get("wallpaper") if isinstance(user_data.get("wallpaper"), dict) else {}
+            live_user = wp_user.get("live") if isinstance(wp_user.get("live"), dict) else {}
+            live_merged = merged.get("wallpaper", {}).get("live")
+            if isinstance(live_merged, dict) and "stop_delay_ms" not in live_user:
+                old_sec = live_user.get("stop_delay_seconds")
+                if old_sec is None or old_sec in (0, 1, 2, 0.0, 1.0, 2.0):
+                    live_merged["stop_delay_ms"] = 1
+                    live_merged["stop_delay_seconds"] = 0.001
+                else:
+                    try:
+                        ms_val = max(1, int(round(float(old_sec) * 1000)))
+                    except (TypeError, ValueError):
+                        ms_val = 1
+                    live_merged["stop_delay_ms"] = ms_val
+                    live_merged["stop_delay_seconds"] = ms_val / 1000.0
+            merged["schema_version"] = 3
 
         return merged
     except (OSError, json.JSONDecodeError):
