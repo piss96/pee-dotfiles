@@ -1062,6 +1062,7 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
             snc_cfg_p, snc_css_p = gen.generate_swaync(s_snc)
             snc_cfg_data = json.loads(snc_cfg_p.read_text(encoding="utf-8"))
             self.assertTrue(snc_cfg_data.get("ignore-gtk-theme"))
+            self.assertEqual(snc_cfg_data.get("notification-window-height"), 220)
             af = snc_cfg_data["notification-action-filter"]
             heart_re = _re.compile(af["hide-heart"]["text-matcher"])
             mute_re = _re.compile(af["hide-mute-1h"]["text-matcher"])
@@ -1074,6 +1075,8 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
             snc_css_txt = snc_css_p.read_text(encoding="utf-8")
             self.assertTrue(snc_css_txt.startswith('@import "colors-matugen.css";'))
             self.assertIn(".notification-action > button {", snc_css_txt)
+            self.assertIn(".floating-notifications scrolledwindow scrollbar slider", snc_css_txt)
+            self.assertIn("notificationwindow.floating-notifications scrolledwindow scrollbar slider", mat_snc_tpl)
         finally:
             gen.SWAYNC_DIR = orig_snc
 

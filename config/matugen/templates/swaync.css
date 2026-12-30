@@ -64,3 +64,13 @@
 .control-center .widget-dnd > switch:checked {
     background-color: @pee_accent;
 }
+
+notificationwindow.floating-notifications scrolledwindow scrollbar slider,
+.control-center.control-center scrolledwindow scrollbar slider {
+    background-color: alpha(@pee_accent, 0.55);
+}
+
+notificationwindow.floating-notifications scrolledwindow scrollbar slider:hover,
+.control-center.control-center scrolledwindow scrollbar slider:hover {
+    background-color: @pee_accent;
+}

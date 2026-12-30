@@ -1181,6 +1181,7 @@ def generate_swaync(settings: dict[str, Any]) -> tuple[Path, Path]:
 
     pos = str(notif.get("position", "top-center"))
     timeout = int(notif.get("timeout_seconds", 5))
+    max_popup_h = max(120, int(notif.get("max_popup_height", 220)))
     muted_apps: list[str] = list(notif.get("muted_apps", []))
 
     pos_map = {
@@ -1236,6 +1237,7 @@ def generate_swaync(settings: dict[str, Any]) -> tuple[Path, Path]:
         "fit-to-screen": True,
         "control-center-width": 336,
         "notification-window-width": 336,
+        "notification-window-height": max_popup_h,
         "keyboard-shortcuts": True,
         "image-visibility": "when-available",
         "transition-time": 180,
@@ -1284,6 +1286,32 @@ def generate_swaync(settings: dict[str, Any]) -> tuple[Path, Path]:
     {extra_margin}
 }}
 
+.floating-notifications scrolledwindow scrollbar,
+.control-center scrolledwindow scrollbar {{
+    background: transparent;
+    border: none;
+    margin: 4px 2px;
+}}
+
+.floating-notifications scrolledwindow scrollbar trough,
+.control-center scrolledwindow scrollbar trough {{
+    background: transparent;
+    border: none;
+}}
+
+.floating-notifications scrolledwindow scrollbar slider,
+.control-center scrolledwindow scrollbar slider {{
+    min-width: 4px;
+    min-height: 24px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.28);
+}}
+
+.floating-notifications scrolledwindow scrollbar slider:hover,
+.control-center scrolledwindow scrollbar slider:hover {{
+    background-color: {accent};
+}}
+
 .notification-row {{
     outline: none;
     margin: 5px 8px;
@@ -1329,6 +1357,7 @@ def generate_swaync(settings: dict[str, Any]) -> tuple[Path, Path]:
 }}
 
 .notification-content .body {{
+    font-size: 12px;
     color: #cdd6f4;
     margin-top: 2px;
 }}
@@ -1336,6 +1365,14 @@ def generate_swaync(settings: dict[str, Any]) -> tuple[Path, Path]:
 .notification-content .time {{
     color: #9399b2;
     font-size: 10.5px;
+}}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content .summary {{
+    font-size: 12.5px;
+}}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content .body {{
+    font-size: 12px;
 }}
 
 .close-button {{

@@ -305,6 +305,7 @@ def get_default_settings() -> dict[str, Any]:
         "notifications": {
             "position": "top-center",
             "timeout_seconds": 5,
+            "max_popup_height": 220,
             "dnd_mode": "off",  # off | dnd | sleep | disabled
             "sleep_start": "23:00",
             "sleep_end": "07:00",
