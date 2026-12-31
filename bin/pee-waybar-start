@@ -1,11 +1,29 @@
 #!/usr/bin/env bash
-# Reliable Waybar startup helper for Hyprland login sessions.
-# Fixes race conditions where Waybar starts before Hyprland outputs / D-Bus /
-# configs settle, or where login shells reset PATH and hide ~/.local/bin.
+# Reliable Waybar startup & restart helper for Hyprland sessions.
+# - Strips gtk4-layer-shell LD_PRELOAD so GTK3 Waybar never aborts
+# - Forces stubborn Waybar processes (e.g. hung Cava/PipeWire threads) to exit on --restart
+# - Always passes explicit -c config.jsonc -s style.css so stale ~/.config/waybar/config never shadows edits
 
 set -u
 
 export PATH="$HOME/.local/bin:$PATH"
+
+# Never inherit gtk4-layer-shell LD_PRELOAD into GTK3 Waybar
+unset PEE_LS_PRELOADED
+if [ -n "${LD_PRELOAD:-}" ] && [[ "$LD_PRELOAD" == *"layer-shell"* ]]; then
+    _clean_preload=""
+    IFS=':' read -r -a _preload_parts <<< "${LD_PRELOAD// /:}"
+    for _tok in "${_preload_parts[@]}"; do
+        [ -n "$_tok" ] || continue
+        [[ "$_tok" == *"layer-shell"* ]] && continue
+        _clean_preload="${_clean_preload:+${_clean_preload}:}${_tok}"
+    done
+    if [ -n "$_clean_preload" ]; then
+        export LD_PRELOAD="$_clean_preload"
+    else
+        unset LD_PRELOAD
+    fi
+fi
 
 RESTART=0
 if [ "${1:-}" = "--restart" ]; then
@@ -16,7 +34,10 @@ if ! command -v waybar >/dev/null 2>&1; then
     exit 0
 fi
 
-# Prevent duplicate concurrent startup watchers; --restart waits briefly so rapid wallpaper switches never drop
+WB_CFG="$HOME/.config/waybar/config.jsonc"
+WB_CSS="$HOME/.config/waybar/style.css"
+
+# Prevent duplicate concurrent startup watchers; --restart waits briefly so rapid setting edits never drop
 LOCK_DIR="${XDG_RUNTIME_DIR:-/tmp}/pee-dotfiles"
 mkdir -p "$LOCK_DIR" 2>/dev/null || true
 LOCK_FILE="$LOCK_DIR/waybar-start.lock"
@@ -32,17 +53,28 @@ else
 fi
 
 if [ "$RESTART" -eq 1 ]; then
+    if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet waybar.service 2>/dev/null; then
+        systemctl --user stop waybar.service >/dev/null 2>&1 || true
+    fi
     pkill -x waybar >/dev/null 2>&1 || true
-    for _ in $(seq 1 15); do
+    for _ in $(seq 1 16); do
         pgrep -x waybar >/dev/null 2>&1 || break
         sleep 0.05
     done
+    # Force-kill stubborn Waybar instances so the new config is guaranteed to launch
+    if pgrep -x waybar >/dev/null 2>&1; then
+        pkill -9 -x waybar >/dev/null 2>&1 || true
+        for _ in $(seq 1 10); do
+            pgrep -x waybar >/dev/null 2>&1 || break
+            sleep 0.05
+        done
+    fi
 elif pgrep -x waybar >/dev/null 2>&1; then
     exit 0
 fi
 
 # Ensure generated Waybar config & CSS exist before launch
-if [ ! -f "$HOME/.config/waybar/config.jsonc" ] || [ ! -f "$HOME/.config/waybar/style.css" ]; then
+if [ ! -f "$WB_CFG" ] || [ ! -f "$WB_CSS" ]; then
     pee-apply --no-reload >/dev/null 2>&1 || true
 fi
 
@@ -60,22 +92,22 @@ if [ "$RESTART" -eq 0 ] || [ -z "${WAYLAND_DISPLAY:-}" ]; then
     fi
 fi
 
-# Launch Waybar with automatic retry if an early boot race kills it
+# Launch Waybar explicitly with our generated config.jsonc & style.css (with retry on early boot race)
 verify_delay="1.4"
 if [ "$RESTART" -eq 1 ]; then
-    verify_delay="0.5"
+    verify_delay="0.25"
 fi
 for attempt in 1 2 3 4; do
     if pgrep -x waybar >/dev/null 2>&1; then
         break
     fi
-    nohup waybar >/tmp/pee-waybar.log 2>&1 </dev/null &
+    nohup waybar -c "$WB_CFG" -s "$WB_CSS" >/tmp/pee-waybar.log 2>&1 </dev/null &
     wb_pid=$!
     sleep "$verify_delay"
     if kill -0 "$wb_pid" 2>/dev/null && pgrep -x waybar >/dev/null 2>&1; then
         exit 0
     fi
-    sleep 0.35
+    sleep 0.3
 done
 
 exit 0

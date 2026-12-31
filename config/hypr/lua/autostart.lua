@@ -15,8 +15,9 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("gsettings set org.gnome.desktop.interface cursor-size 20 2>/dev/null || true")
     hl.exec_cmd("gsettings set org.gnome.desktop.interface text-scaling-factor 1.0 2>/dev/null || true")
 
-    -- Input Method (Vietnamese Telex + English)
+    -- Input Method (Vietnamese Telex + English) & Touchpad state sync
     hl.exec_cmd("fcitx5 -d --replace")
+    hl.exec_cmd("pee-touchpad sync")
 
     -- Clipboard history watcher (used exclusively inside Super+D Launcher -> Clipboard tab)
     hl.exec_cmd("wl-paste --type text --watch cliphist store")

@@ -1287,11 +1287,13 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         sock_path = self.tmp_path / "ui-daemon.sock"
         self.assertFalse(send_ui_daemon_cmd("ping", sock_path=sock_path))
         seen_cmds: list[str] = []
+        ready = _threading.Event()
 
         def _mock_daemon() -> None:
             srv = _sock.socket(_sock.AF_UNIX, _sock.SOCK_STREAM)
             srv.bind(str(sock_path))
             srv.listen(2)
+            ready.set()
             for _ in range(2):
                 conn, _ = srv.accept()
                 with conn:
@@ -1302,10 +1304,7 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
 
         t = _threading.Thread(target=_mock_daemon, daemon=True)
         t.start()
-        for _ in range(40):
-            if sock_path.exists():
-                break
-            __import__("time").sleep(0.01)
+        self.assertTrue(ready.wait(timeout=2.0))
 
         self.assertTrue(send_ui_daemon_cmd("launcher:clipboard", sock_path=sock_path))
         self.assertFalse(send_ui_daemon_cmd("bad", sock_path=sock_path))
@@ -1337,6 +1336,98 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         wr_src = (REPO_ROOT / "config" / "hypr" / "lua" / "windowrules.lua").read_text(encoding="utf-8")
         self.assertIn('name = "pee-settings-daemon"', wr_src)
         self.assertIn("dev\\\\.piss96\\\\.pee\\\\.UIDaemon", wr_src)
+
+    def test_touchpad_options_and_waybar_live_refresh(self) -> None:
+        import shutil
+        from unittest import mock
+        import pee.generators as gen
+        import pee.touchpad as tp
+        from pee.settings import get_default_settings
+
+        # 1. Touchpad auto-detection identifies laptop touchpads and ignores regular mice
+        mock_devices = {
+            "mice": [
+                {"name": "logitech-g-pro-wireless-mouse"},
+                {"name": "elan06fa:00-04f3:31dd-touchpad"},
+                {"name": "synps/2-synaptics-touchpad"},
+            ]
+        }
+        detected = tp.parse_hyprctl_touchpads(mock_devices)
+        self.assertEqual(detected, ["elan06fa:00-04f3:31dd-touchpad", "synps/2-synaptics-touchpad"])
+
+        # Sysfs fallback detects BTN_TOOL_FINGER non-direct devices
+        fake_sysfs = self.tmp_path / "sys_input"
+        ev0 = fake_sysfs / "event0" / "device"
+        (ev0 / "capabilities").mkdir(parents=True)
+        (ev0 / "name").write_text("DELL0A20:00 04F3:317E Touchpad\n", encoding="utf-8")
+        ev1 = fake_sysfs / "event1" / "device"
+        (ev1 / "capabilities").mkdir(parents=True)
+        (ev1 / "name").write_text("USB Optical Mouse\n", encoding="utf-8")
+        self.assertEqual(tp.detect_sysfs_touchpad_names(fake_sysfs), ["dell0a20:00-04f3:317e-touchpad"])
+
+        # 2. user-input.lua generates valid Lua with touchpad options & hl.device enabled=false
+        s = get_default_settings()
+        s["home"]["touchpad_enabled"] = False
+        s["home"]["touchpad_disable_while_typing"] = True
+        s["home"]["touchpad_natural_scroll"] = False
+        s["home"]["touchpad_tap_to_click"] = False
+        s["home"]["touchpad_devices"] = ["elan06fa:00-04f3:31dd-touchpad"]
+
+        orig_dirs = (gen.HYPR_CONF_D, gen.FCITX5_DIR, gen.WAYBAR_DIR)
+        try:
+            gen.HYPR_CONF_D = self.tmp_path / "hypr" / "lua"
+            gen.FCITX5_DIR = self.tmp_path / "fcitx5"
+            gen.WAYBAR_DIR = self.tmp_path / "waybar"
+            with mock.patch.object(tp, "detect_touchpad_devices", return_value=[]):
+                hypr_in, _fcitx = gen.generate_hypr_input_and_fcitx5(s)
+            in_txt = hypr_in.read_text(encoding="utf-8")
+            self.assertIn("disable_while_typing = true", in_txt)
+            self.assertIn("natural_scroll = false", in_txt)
+            self.assertIn("tap_to_click = false", in_txt)
+            self.assertIn('name = "elan06fa:00-04f3:31dd-touchpad"', in_txt)
+            self.assertIn("enabled = false", in_txt)
+            if shutil.which("luac5.4"):
+                lua_chk = subprocess.run(["luac5.4", "-p", str(hypr_in)], capture_output=True, text=True)
+                self.assertEqual(lua_chk.returncode, 0, lua_chk.stderr)
+
+            # 3. Waybar Matugen opacity override respects transparency slider & explicit modules reorder
+            gen.WAYBAR_DIR.mkdir(parents=True, exist_ok=True)
+            (gen.WAYBAR_DIR / "colors-matugen.css").write_text("@define-color pee_surface #12131c;\n", encoding="utf-8")
+            s["home"]["auto_theme_matugen"] = True
+            s["waybar"]["transparency"] = 0.45
+            s["waybar"]["mode"] = "fill"
+            s["waybar"]["position"] = "bottom"
+            s["waybar"]["modules_left"] = ["hyprland/workspaces", "custom/search"]
+            wb_cfg_p, wb_css_p = gen.generate_waybar(s)
+            wb_json = json.loads(wb_cfg_p.read_text(encoding="utf-8"))
+            wb_css = wb_css_p.read_text(encoding="utf-8")
+            self.assertEqual(wb_json["position"], "bottom")
+            self.assertEqual(wb_json["modules-left"], ["hyprland/workspaces", "custom/search"])
+            self.assertIn("background-color: alpha(@pee_surface, 0.45);", wb_css)
+            self.assertEqual(wb_css.count("{"), wb_css.count("}"))
+        finally:
+            gen.HYPR_CONF_D, gen.FCITX5_DIR, gen.WAYBAR_DIR = orig_dirs
+
+        # 4. Home page places Touchpad directly below Keyboard Layouts & Input Methods
+        home_src = (REPO_ROOT / "lib" / "pee" / "ui" / "pages" / "home.py").read_text(encoding="utf-8")
+        idx_kb = home_src.index("region_group.add(kb_exp)")
+        idx_tp = home_src.index("region_group.add(tp_exp)")
+        idx_tz = home_src.index("region_group.add(tz_exp)")
+        self.assertLess(idx_kb, idx_tp)
+        self.assertLess(idx_tp, idx_tz)
+        self.assertIn('title="Disable Touchpad"', home_src)
+        self.assertTrue((REPO_ROOT / "bin" / "pee-touchpad").is_file())
+        autostart_src = (REPO_ROOT / "config" / "hypr" / "lua" / "autostart.lua").read_text(encoding="utf-8")
+        self.assertIn('hl.exec_cmd("pee-touchpad sync")', autostart_src)
+
+        # 5. Waybar restart script passes -c/-s, cleans LD_PRELOAD, has SIGKILL fallback, and waybar.py auto-refreshes
+        wb_start_src = (REPO_ROOT / "bin" / "pee-waybar-start").read_text(encoding="utf-8")
+        self.assertIn('waybar -c "$WB_CFG" -s "$WB_CSS"', wb_start_src)
+        self.assertIn("pkill -9 -x waybar", wb_start_src)
+        self.assertIn("unset PEE_LS_PRELOADED", wb_start_src)
+        wb_page_src = (REPO_ROOT / "lib" / "pee" / "ui" / "pages" / "waybar.py").read_text(encoding="utf-8")
+        self.assertIn("schedule_live_refresh", wb_page_src)
+        self.assertIn("insert_index", wb_page_src)
 
 
 if __name__ == "__main__":

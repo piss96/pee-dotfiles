@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import copy
+import threading
 from typing import Any, Callable
 
 import gi  # type: ignore
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GObject, Gtk  # type: ignore
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # type: ignore
 
-from ...settings import WAYBAR_MODULE_CATALOG, get_unused_waybar_modules
+from ...settings import WAYBAR_MODULE_CATALOG, get_unused_waybar_modules, save_settings
 from ..theme import load_css
 from ..widgets import add_row_icon, make_page_tabs, make_segmented_control, make_slider_row
 
@@ -22,8 +24,54 @@ def build_waybar_page(
     apply_now: Callable[[], None],
     window: Gtk.Window,
 ) -> Gtk.Widget:
-    _ = (notify_toast, apply_now, window)
+    _ = (notify_toast, apply_now)
     wb = settings["waybar"]
+
+    # Debounced background live refresh so every Bar setting change (style, position,
+    # opacity, height, workspaces, or module rearranging) updates the real Waybar live.
+    live_lock = threading.Lock()
+    live_timer: list[int | None] = [None]
+    pending_hypr = [False]
+
+    def _run_live_apply(snap: dict[str, Any], sync_hypr: bool) -> None:
+        from ...generators import apply_waybar_live
+
+        with live_lock:
+            try:
+                save_settings(snap)
+                apply_waybar_live(snap, sync_hypr=sync_hypr)
+            except Exception:
+                pass
+
+    def _flush_live_refresh() -> bool:
+        live_timer[0] = None
+        sync_hypr = pending_hypr[0]
+        pending_hypr[0] = False
+        snap = copy.deepcopy(settings)
+        threading.Thread(target=_run_live_apply, args=(snap, sync_hypr), daemon=False).start()
+        return False
+
+    def schedule_live_refresh(*, sync_hypr: bool = False) -> None:
+        if sync_hypr:
+            pending_hypr[0] = True
+        if live_timer[0] is not None:
+            try:
+                GLib.source_remove(live_timer[0])
+            except Exception:
+                pass
+            live_timer[0] = None
+        live_timer[0] = GLib.timeout_add(320, _flush_live_refresh)
+
+    def _on_window_close(*_a: Any) -> bool:
+        if live_timer[0] is not None:
+            try:
+                GLib.source_remove(live_timer[0])
+            except Exception:
+                pass
+            _flush_live_refresh()
+        return False
+
+    window.connect("close-request", _on_window_close)
 
     root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
     root.set_vexpand(True)
@@ -157,7 +205,7 @@ def build_waybar_page(
     pos_seg = make_segmented_control(
         [("top", "Top"), ("bottom", "Bottom"), ("left", "Left"), ("right", "Right")],
         str(wb.get("position", "top")),
-        lambda val: (wb.__setitem__("position", val), mark_dirty(), refresh_preview()),
+        lambda val: (wb.__setitem__("position", val), mark_dirty(), refresh_preview(), schedule_live_refresh(sync_hypr=True)),
         compact=True,
     )
     pos_row.add_suffix(pos_seg)
@@ -173,6 +221,7 @@ def build_waybar_page(
         wb["mode"] = f"autohide-{mode_state['style']}" if mode_state["autohide"] else mode_state["style"]
         mark_dirty()
         refresh_preview()
+        schedule_live_refresh()
 
     beh_row = Adw.ActionRow(title="Bar Style", subtitle="Floating capsule or full-width edge bar")
     add_row_icon(beh_row, "view-restore-symbolic")
@@ -202,7 +251,7 @@ def build_waybar_page(
             1.0,
             0.05,
             float(wb.get("transparency", 0.78)),
-            lambda v: (wb.__setitem__("transparency", round(v, 2)), mark_dirty(), refresh_preview()),
+            lambda v: (wb.__setitem__("transparency", round(v, 2)), mark_dirty(), refresh_preview(), schedule_live_refresh()),
             fmt=lambda v: f"{int(round(v * 100))}%",
             icon_name="preferences-color-symbolic",
         )
@@ -216,7 +265,7 @@ def build_waybar_page(
             44,
             1,
             int(wb.get("height", 26)),
-            lambda v: (wb.__setitem__("height", int(round(v))), mark_dirty(), refresh_preview()),
+            lambda v: (wb.__setitem__("height", int(round(v))), mark_dirty(), refresh_preview(), schedule_live_refresh()),
             fmt=lambda v: f"{int(round(v))} px",
             icon_name="zoom-fit-best-symbolic",
         )
@@ -230,7 +279,7 @@ def build_waybar_page(
             10,
             1,
             int(wb.get("max_workspaces", 8)),
-            lambda v: (wb.__setitem__("max_workspaces", int(round(v))), mark_dirty(), refresh_preview()),
+            lambda v: (wb.__setitem__("max_workspaces", int(round(v))), mark_dirty(), refresh_preview(), schedule_live_refresh(sync_hypr=True)),
             fmt=lambda v: f"{int(round(v))}",
             icon_name="view-grid-symbolic",
         )
@@ -240,7 +289,7 @@ def build_waybar_page(
     # ── Tab 2: Drag & Drop Module Builder ─────────────────────────────────────
     tab_mods = Adw.PreferencesPage(title="Modules", icon_name="view-app-grid-symbolic")
     dnd_group = Adw.PreferencesGroup(
-        description="Drag modules between zones or click + / × to add or remove items.",
+        description="Drag modules onto any zone or directly onto another module to reorder live.",
     )
 
     active_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -268,16 +317,31 @@ def build_waybar_page(
 
     zone_boxes: dict[str, Gtk.Box] = {}
 
-    def move_module(mod_id: str, target_zone: str) -> None:
+    def move_module(mod_id: str, target_zone: str, insert_index: int | None = None) -> None:
         if mod_id not in WAYBAR_MODULE_CATALOG:
             return
+        old_idx: int | None = None
+        if target_zone in ("modules_left", "modules_center", "modules_right"):
+            cur_list = list(wb.get(target_zone, []))
+            if mod_id in cur_list:
+                old_idx = cur_list.index(mod_id)
+
         for zk in ("modules_left", "modules_center", "modules_right"):
             wb[zk] = [m for m in wb.get(zk, []) if m != mod_id]
+
         if target_zone in ("modules_left", "modules_center", "modules_right"):
-            wb[target_zone].append(mod_id)
+            dest = wb[target_zone]
+            if insert_index is None:
+                dest.append(mod_id)
+            else:
+                adj = insert_index - 1 if (old_idx is not None and old_idx < insert_index) else insert_index
+                adj = max(0, min(len(dest), adj))
+                dest.insert(adj, mod_id)
+
         mark_dirty()
         rebuild_dnd()
         refresh_preview()
+        schedule_live_refresh()
 
     def attach_drop_target(widget: Gtk.Widget, target_zone: str) -> None:
         dt = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
@@ -326,6 +390,30 @@ def build_waybar_page(
             rm_btn.set_valign(Gtk.Align.CENTER)
             rm_btn.connect("clicked", lambda *_: move_module(mod_id, "unused"))
             chip.append(rm_btn)
+
+            # Allow dropping another module directly onto this chip for exact slot reordering
+            chip_dt = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+            chip_dt.connect("enter", lambda *_a: (chip.add_css_class("dnd-box-hover"), Gdk.DragAction.MOVE)[1])
+            chip_dt.connect("leave", lambda *_a: chip.remove_css_class("dnd-box-hover"))
+
+            def on_chip_drop(_t: Gtk.DropTarget, value: str, _x: float, y: float, target_id: str = mod_id, tz: str = current_zone) -> bool:
+                chip.remove_css_class("dnd-box-hover")
+                dragged = str(value or "")
+                if not dragged or dragged == target_id:
+                    return False
+                cur_items = list(wb.get(tz, []))
+                if target_id not in cur_items:
+                    move_module(dragged, tz)
+                    return True
+                idx = cur_items.index(target_id)
+                h = max(1, chip.get_height())
+                if y > h * 0.5:
+                    idx += 1
+                move_module(dragged, tz, insert_index=idx)
+                return True
+
+            chip_dt.connect("drop", on_chip_drop)
+            chip.add_controller(chip_dt)
         else:
             add_btn = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Add to Bar")
             add_btn.add_css_class("flat")

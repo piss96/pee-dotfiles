@@ -26,7 +26,7 @@ TOP_SECTION: tuple[str, str, str, str] = (
     "home",
     "Home",
     "user-home-symbolic",
-    "profile avatar fastfetch weather timezone language keyboard telex power shortcuts keybinds",
+    "profile avatar fastfetch weather timezone language keyboard telex touchpad trackpad power shortcuts keybinds",
 )
 
 SIDEBAR_GROUPS: list[tuple[str, str, list[tuple[str, str, str, str]]]] = [
@@ -130,18 +130,53 @@ def open_settings_window(app: Adw.Application, initial_page: str = "home") -> Ad
     def save_only() -> None:
         save_settings(settings)
 
+    applying = [False]
+    rerun_apply = [False]
+    win_closed = [False]
+    win.connect("close-request", lambda *_: (win_closed.__setitem__(0, True), False)[1])
+
     def do_apply() -> None:
+        import copy
+        import threading
         from ..generators import apply_all
 
         save_settings(settings)
-        apply_all(settings, reload_services=True)
         preview_accent(resolve_theme_accent(settings))
-        dirty[0] = False
-        status_lbl.set_visible(False)
-        apply_btn.remove_css_class("suggested-action")
-        apply_btn.add_css_class("pee-apply-idle")
-        apply_btn.set_label("Apply")
-        notify_toast("Changes saved & applied")
+        if applying[0]:
+            rerun_apply[0] = True
+            return
+        applying[0] = True
+        apply_btn.set_sensitive(False)
+        apply_btn.set_label("Applying...")
+        snap = copy.deepcopy(settings)
+
+        def worker() -> None:
+            try:
+                apply_all(snap, reload_services=True)
+            except Exception:
+                pass
+
+            def finish() -> bool:
+                applying[0] = False
+                if win_closed[0]:
+                    return False
+                apply_btn.set_sensitive(True)
+                if rerun_apply[0]:
+                    rerun_apply[0] = False
+                    do_apply()
+                    return False
+                preview_accent(resolve_theme_accent(settings))
+                dirty[0] = False
+                status_lbl.set_visible(False)
+                apply_btn.remove_css_class("suggested-action")
+                apply_btn.add_css_class("pee-apply-idle")
+                apply_btn.set_label("Apply")
+                notify_toast("Changes saved & applied")
+                return False
+
+            GLib.idle_add(finish)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     apply_btn.connect("clicked", lambda *_: do_apply())
 

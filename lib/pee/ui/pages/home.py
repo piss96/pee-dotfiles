@@ -360,6 +360,116 @@ def build_home_page(
     kb_exp.connect("notify::expanded", _populate_kb_exp)
     region_group.add(kb_exp)
 
+    def _tp_summary() -> str:
+        if not bool(home.get("touchpad_enabled", True)):
+            return "Disabled"
+        feats: list[str] = []
+        if home.get("touchpad_disable_while_typing", True):
+            feats.append("Palm guard")
+        if home.get("touchpad_natural_scroll", True):
+            feats.append("Natural scroll")
+        if home.get("touchpad_tap_to_click", True):
+            feats.append("Tap-to-click")
+        return "Enabled" + (f"  •  {', '.join(feats)}" if feats else "")
+
+    tp_exp = Adw.ExpanderRow(title="Touchpad", subtitle=_tp_summary())
+    add_row_icon(tp_exp, "input-touchpad-symbolic")
+    tp_loaded = [False]
+
+    def _apply_tp_async() -> None:
+        from ...generators import generate_hypr_input_and_fcitx5
+        from ...settings import save_settings
+        from ...touchpad import apply_touchpad_live
+
+        def worker() -> None:
+            try:
+                apply_touchpad_live(settings)
+                save_settings(settings)
+                generate_hypr_input_and_fcitx5(settings)
+            except Exception:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _populate_tp_exp(*_a: Any) -> None:
+        if tp_loaded[0] or not tp_exp.get_expanded():
+            return
+        tp_loaded[0] = True
+
+        cached_devs = [str(d) for d in home.get("touchpad_devices", []) if str(d).strip()]
+        tp_sub = (
+            f"{cached_devs[0]} — turns off laptop trackpad completely"
+            if cached_devs
+            else "Turns off laptop trackpad completely (auto-detects Hyprland device)"
+        )
+        disable_tp_row = Adw.SwitchRow(
+            title="Disable Touchpad",
+            subtitle=tp_sub,
+            active=not bool(home.get("touchpad_enabled", True)),
+        )
+
+        dwt_row = Adw.SwitchRow(
+            title="Disable While Typing",
+            subtitle="Ignores accidental palm touches while typing",
+            active=bool(home.get("touchpad_disable_while_typing", True)),
+        )
+        nat_row = Adw.SwitchRow(
+            title="Natural Scrolling",
+            subtitle="Two-finger swipe moves content directly",
+            active=bool(home.get("touchpad_natural_scroll", True)),
+        )
+        tap_row = Adw.SwitchRow(
+            title="Tap to Click",
+            subtitle="Lightly tap the pad instead of pressing down",
+            active=bool(home.get("touchpad_tap_to_click", True)),
+        )
+
+        def _sync_sub_sensitivity() -> None:
+            en = bool(home.get("touchpad_enabled", True))
+            for sub_r in (dwt_row, nat_row, tap_row):
+                sub_r.set_sensitive(en)
+
+        _sync_sub_sensitivity()
+
+        def on_disable_tp(r: Adw.SwitchRow, _p: Any) -> None:
+            home["touchpad_enabled"] = not r.get_active()
+            tp_exp.set_subtitle(_tp_summary())
+            _sync_sub_sensitivity()
+            mark_dirty()
+            _apply_tp_async()
+
+        def on_tp_opt(key: str, r: Adw.SwitchRow) -> None:
+            home[key] = r.get_active()
+            tp_exp.set_subtitle(_tp_summary())
+            mark_dirty()
+            _apply_tp_async()
+
+        disable_tp_row.connect("notify::active", on_disable_tp)
+        dwt_row.connect("notify::active", lambda r, *_: on_tp_opt("touchpad_disable_while_typing", r))
+        nat_row.connect("notify::active", lambda r, *_: on_tp_opt("touchpad_natural_scroll", r))
+        tap_row.connect("notify::active", lambda r, *_: on_tp_opt("touchpad_tap_to_click", r))
+
+        for row in (disable_tp_row, dwt_row, nat_row, tap_row):
+            tp_exp.add_row(row)
+
+        # Detect live touchpad device name off-thread so expanding stays instant
+        def _detect_dev_worker() -> None:
+            try:
+                from ...touchpad import detect_touchpad_devices
+
+                devs = detect_touchpad_devices()
+                if devs:
+                    home["touchpad_devices"] = devs
+                    label_txt = f"{devs[0]} — turns off laptop trackpad completely"
+                    GLib.idle_add(lambda: (disable_tp_row.set_subtitle(label_txt), False)[1])
+            except Exception:
+                pass
+
+        threading.Thread(target=_detect_dev_worker, daemon=True).start()
+
+    tp_exp.connect("notify::expanded", _populate_tp_exp)
+    region_group.add(tp_exp)
+
     cur_tz = str(home.get("timezone") or get_current_timezone())
     cur_loc = str(home.get("locale", "en_US.UTF-8"))
     tz_exp = Adw.ExpanderRow(title="Timezone &amp; System Language", subtitle=f"{cur_tz}  •  {cur_loc}")
