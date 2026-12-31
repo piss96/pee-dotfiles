@@ -59,6 +59,9 @@ WINE_REGISTRY_FILE = PEE_DATA_DIR / "windows-apps.json"
 
 PEE_CACHE_DIR = XDG_CACHE_HOME / "pee-dotfiles"
 WALLPAPER_CACHE_FILE = PEE_CACHE_DIR / "wallpaper-index.json"
+WALLPAPER_ITEMS_CACHE_FILE = PEE_CACHE_DIR / "wallpaper-items.json"
+WALLPAPER_THUMBS_DIR = PEE_CACHE_DIR / "wp-thumbs"
+APPS_CACHE_FILE = PEE_CACHE_DIR / "apps-cache.json"
 WEATHER_CACHE_FILE = PEE_CACHE_DIR / "weather.json"
 UPDATE_STATE_FILE = XDG_STATE_HOME / "pee-dotfiles" / "updater.json"
 WALLPAPER_STATE_FILE = XDG_STATE_HOME / "pee-dotfiles" / "wallpaper-state.json"
@@ -94,6 +97,8 @@ WALLPAPER_ENGINE_PID_FILE = RUNTIME_DIR / "wallpaper-engine.pid"
 DOCK_PID_FILE = RUNTIME_DIR / "dock.pid"
 WAYBAR_AUTOHIDE_PID_FILE = RUNTIME_DIR / "waybar-autohide.pid"
 BAR_POPUP_PID_FILE = RUNTIME_DIR / "bar-popup.pid"
+UI_DAEMON_SOCK_FILE = RUNTIME_DIR / "ui-daemon.sock"
+UI_DAEMON_PID_FILE = RUNTIME_DIR / "ui-daemon.pid"
 
 
 def ensure_dirs() -> None:

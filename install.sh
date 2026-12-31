@@ -498,6 +498,7 @@ if command -v hyprctl >/dev/null 2>&1 && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}"
     fi
     pkill -f "pee-wallpaper-watcher" >/dev/null 2>&1 || true
     "$HOME/.local/bin/pee-wallpaper-watcher" >/dev/null 2>&1 &
+    "$HOME/.local/bin/pee-ui-daemon" >/dev/null 2>&1 &
     if ! pgrep -x "pee-syswatcher" >/dev/null 2>&1; then
         "$HOME/.local/bin/pee-syswatcher" >/dev/null 2>&1 &
     fi

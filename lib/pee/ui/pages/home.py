@@ -317,93 +317,110 @@ def build_home_page(
 
     kb_exp = Adw.ExpanderRow(title="Keyboard Layouts &amp; Input Methods", subtitle=_kb_summary())
     add_row_icon(kb_exp, "input-keyboard-symbolic")
+    kb_loaded = [False]
 
-    preset_ids = [p["id"] for p in KEYBOARD_LAYOUT_PRESETS]
-    preset_labels = [p["label"] for p in KEYBOARD_LAYOUT_PRESETS]
-    def_kb_row = Adw.ComboRow(title="Default Layout", model=Gtk.StringList.new(preset_labels))
-    cur_def = str(home.get("default_keyboard", "us"))
-    def_kb_row.set_selected(preset_ids.index(cur_def) if cur_def in preset_ids else 0)
-    def_kb_row.connect(
-        "notify::selected",
-        lambda r, *_: (home.__setitem__("default_keyboard", preset_ids[r.get_selected()]), mark_dirty()),
-    )
-    kb_exp.add_row(def_kb_row)
+    def _populate_kb_exp(*_a: Any) -> None:
+        if kb_loaded[0] or not kb_exp.get_expanded():
+            return
+        kb_loaded[0] = True
+        preset_ids = [p["id"] for p in KEYBOARD_LAYOUT_PRESETS]
+        preset_labels = [p["label"] for p in KEYBOARD_LAYOUT_PRESETS]
+        def_kb_row = Adw.ComboRow(title="Default Layout", model=Gtk.StringList.new(preset_labels))
+        cur_def = str(home.get("default_keyboard", "us"))
+        def_kb_row.set_selected(preset_ids.index(cur_def) if cur_def in preset_ids else 0)
+        def_kb_row.connect(
+            "notify::selected",
+            lambda r, *_: (home.__setitem__("default_keyboard", preset_ids[r.get_selected()]), mark_dirty()),
+        )
+        kb_exp.add_row(def_kb_row)
 
-    for preset in KEYBOARD_LAYOUT_PRESETS:
-        pid = preset["id"]
-        sw = Adw.SwitchRow(title=preset["label"], active=(pid in active_kbs))
+        cur_active = list(home.get("keyboard_layouts", ["us"]))
+        for preset in KEYBOARD_LAYOUT_PRESETS:
+            pid = preset["id"]
+            sw = Adw.SwitchRow(title=preset["label"], active=(pid in cur_active))
 
-        def on_kb_toggle(row: Adw.SwitchRow, _p: Any, layout_id: str = pid) -> None:
-            cur = list(home.get("keyboard_layouts", []))
-            if row.get_active():
-                if layout_id not in cur:
-                    cur.append(layout_id)
-            else:
-                if layout_id in cur and len(cur) > 1:
-                    cur.remove(layout_id)
-                elif len(cur) <= 1:
-                    row.set_active(True)
-                    return
-            home["keyboard_layouts"] = cur
-            kb_exp.set_subtitle(_kb_summary())
-            mark_dirty()
+            def on_kb_toggle(row: Adw.SwitchRow, _p: Any, layout_id: str = pid) -> None:
+                cur = list(home.get("keyboard_layouts", []))
+                if row.get_active():
+                    if layout_id not in cur:
+                        cur.append(layout_id)
+                else:
+                    if layout_id in cur and len(cur) > 1:
+                        cur.remove(layout_id)
+                    elif len(cur) <= 1:
+                        row.set_active(True)
+                        return
+                home["keyboard_layouts"] = cur
+                kb_exp.set_subtitle(_kb_summary())
+                mark_dirty()
 
-        sw.connect("notify::active", on_kb_toggle)
-        kb_exp.add_row(sw)
+            sw.connect("notify::active", on_kb_toggle)
+            kb_exp.add_row(sw)
+
+    kb_exp.connect("notify::expanded", _populate_kb_exp)
     region_group.add(kb_exp)
 
     cur_tz = str(home.get("timezone") or get_current_timezone())
     cur_loc = str(home.get("locale", "en_US.UTF-8"))
     tz_exp = Adw.ExpanderRow(title="Timezone &amp; System Language", subtitle=f"{cur_tz}  •  {cur_loc}")
     add_row_icon(tz_exp, "preferences-system-time-symbolic")
+    tz_loaded = [False]
 
-    zones = list_timezones()
-    if cur_tz not in zones:
-        zones.insert(0, cur_tz)
-    tz_row = Adw.ComboRow(title="Timezone", model=Gtk.StringList.new(zones))
-    tz_row.set_enable_search(True)
-    tz_row.set_selected(zones.index(cur_tz))
-    tz_apply_btn = Gtk.Button(label="Set")
-    tz_apply_btn.set_valign(Gtk.Align.CENTER)
+    def _populate_tz_exp(*_a: Any) -> None:
+        if tz_loaded[0] or not tz_exp.get_expanded():
+            return
+        tz_loaded[0] = True
+        zones = list_timezones()
+        tz_cur = str(home.get("timezone") or cur_tz)
+        if tz_cur not in zones:
+            zones.insert(0, tz_cur)
+        tz_row = Adw.ComboRow(title="Timezone", model=Gtk.StringList.new(zones))
+        tz_row.set_enable_search(True)
+        tz_row.set_selected(zones.index(tz_cur))
+        tz_apply_btn = Gtk.Button(label="Set")
+        tz_apply_btn.set_valign(Gtk.Align.CENTER)
 
-    def on_apply_tz(_btn: Gtk.Button) -> None:
-        tz = zones[tz_row.get_selected()]
-        home["timezone"] = tz
-        tz_exp.set_subtitle(f"{tz}  •  {home.get('locale', cur_loc)}")
-        mark_dirty()
-        if shutil.which("timedatectl"):
-            cmd = ["pkexec", "timedatectl", "set-timezone", tz] if shutil.which("pkexec") else ["timedatectl", "set-timezone", tz]
-            subprocess.Popen(cmd)
-            notify_toast(f"Timezone set to {tz}")
+        def on_apply_tz(_btn: Gtk.Button) -> None:
+            tz = zones[tz_row.get_selected()]
+            home["timezone"] = tz
+            tz_exp.set_subtitle(f"{tz}  •  {home.get('locale', cur_loc)}")
+            mark_dirty()
+            if shutil.which("timedatectl"):
+                cmd = ["pkexec", "timedatectl", "set-timezone", tz] if shutil.which("pkexec") else ["timedatectl", "set-timezone", tz]
+                subprocess.Popen(cmd)
+                notify_toast(f"Timezone set to {tz}")
 
-    tz_apply_btn.connect("clicked", on_apply_tz)
-    tz_row.add_suffix(tz_apply_btn)
-    tz_exp.add_row(tz_row)
+        tz_apply_btn.connect("clicked", on_apply_tz)
+        tz_row.add_suffix(tz_apply_btn)
+        tz_exp.add_row(tz_row)
 
-    locales = list(COMMON_LOCALES)
-    if cur_loc not in locales:
-        locales.insert(0, cur_loc)
-    loc_row = Adw.ComboRow(title="System Language", model=Gtk.StringList.new(locales))
-    loc_row.set_selected(locales.index(cur_loc))
-    loc_apply_btn = Gtk.Button(label="Set")
-    loc_apply_btn.set_valign(Gtk.Align.CENTER)
+        locales = list(COMMON_LOCALES)
+        loc_cur = str(home.get("locale", cur_loc))
+        if loc_cur not in locales:
+            locales.insert(0, loc_cur)
+        loc_row = Adw.ComboRow(title="System Language", model=Gtk.StringList.new(locales))
+        loc_row.set_selected(locales.index(loc_cur))
+        loc_apply_btn = Gtk.Button(label="Set")
+        loc_apply_btn.set_valign(Gtk.Align.CENTER)
 
-    def on_apply_locale(_btn: Gtk.Button) -> None:
-        loc = locales[loc_row.get_selected()]
-        home["locale"] = loc
-        tz_exp.set_subtitle(f"{home.get('timezone', cur_tz)}  •  {loc}")
-        mark_dirty()
-        if shutil.which("localectl"):
-            cmd = ["pkexec", "localectl", "set-locale", f"LANG={loc}"] if shutil.which("pkexec") else ["localectl", "set-locale", f"LANG={loc}"]
-            subprocess.Popen(cmd)
-            notify_toast(f"System language updated to {loc}")
+        def on_apply_locale(_btn: Gtk.Button) -> None:
+            loc = locales[loc_row.get_selected()]
+            home["locale"] = loc
+            tz_exp.set_subtitle(f"{home.get('timezone', cur_tz)}  •  {loc}")
+            mark_dirty()
+            if shutil.which("localectl"):
+                cmd = ["pkexec", "localectl", "set-locale", f"LANG={loc}"] if shutil.which("localectl") and shutil.which("pkexec") else ["localectl", "set-locale", f"LANG={loc}"]
+                subprocess.Popen(cmd)
+                notify_toast(f"System language updated to {loc}")
 
-    loc_apply_btn.connect("clicked", on_apply_locale)
-    loc_row.add_suffix(loc_apply_btn)
-    tz_exp.add_row(loc_row)
+        loc_apply_btn.connect("clicked", on_apply_locale)
+        loc_row.add_suffix(loc_apply_btn)
+        tz_exp.add_row(loc_row)
+
+    tz_exp.connect("notify::expanded", _populate_tz_exp)
     region_group.add(tz_exp)
 
-    # ── 4. Keyboard Shortcuts (Collapsed by Default to Keep Home Calm!) ───────
+    # ── 4. Keyboard Shortcuts (Collapsed & Lazy-Built to Keep Home Instant!) ─
     kb_map = home.setdefault("keybinds", get_default_keybinds())
     sc_exp = Adw.ExpanderRow(
         title="Keyboard Shortcuts",
@@ -431,6 +448,7 @@ def build_home_page(
 
     recording_target: list[tuple[str, Gtk.Entry, Gtk.Button] | None] = [None]
     entries_by_id: dict[str, Gtk.Entry] = {}
+    sc_loaded = [False]
 
     def stop_recording() -> None:
         cur = recording_target[0]
@@ -472,60 +490,65 @@ def build_home_page(
         notify_toast(f"Shortcut set to {combo}")
         return True
 
-    capture_ctrl = Gtk.EventControllerKey()
-    capture_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-    capture_ctrl.connect("key-pressed", on_window_key_capture)
-    window.add_controller(capture_ctrl)
+    def _populate_sc_exp(*_a: Any) -> None:
+        if sc_loaded[0] or not sc_exp.get_expanded():
+            return
+        sc_loaded[0] = True
+        capture_ctrl = Gtk.EventControllerKey()
+        capture_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        capture_ctrl.connect("key-pressed", on_window_key_capture)
+        window.add_controller(capture_ctrl)
 
-    reset_row = Adw.ActionRow(title="Reset All Shortcuts", subtitle="Restore default Hyprland keybinds")
-    reset_btn = Gtk.Button(label="Reset Defaults")
-    reset_btn.set_valign(Gtk.Align.CENTER)
+        reset_row = Adw.ActionRow(title="Reset All Shortcuts", subtitle="Restore default Hyprland keybinds")
+        reset_btn = Gtk.Button(label="Reset Defaults")
+        reset_btn.set_valign(Gtk.Align.CENTER)
 
-    def on_reset_defaults(_b: Gtk.Button) -> None:
-        stop_recording()
-        defaults = get_default_keybinds()
-        for kid, val in defaults.items():
-            kb_map[kid] = val
-            if kid in entries_by_id:
-                entries_by_id[kid].set_text(val)
-        mark_dirty()
-        notify_toast("Keybinds reset to defaults")
-
-    reset_btn.connect("clicked", on_reset_defaults)
-    reset_row.add_suffix(reset_btn)
-    sc_exp.add_row(reset_row)
-
-    for kdef in KEYBIND_DEFINITIONS:
-        kid = kdef["id"]
-        row = Adw.ActionRow(title=kdef["label"])
-        ent = Gtk.Entry(text=str(kb_map.get(kid, kdef["default"])))
-        ent.set_width_chars(15)
-        ent.set_valign(Gtk.Align.CENTER)
-        entries_by_id[kid] = ent
-
-        def on_text_changed(e: Gtk.Entry, key_id: str = kid) -> None:
-            kb_map[key_id] = e.get_text().strip()
-            mark_dirty()
-
-        ent.connect("changed", on_text_changed)
-
-        rec_btn = Gtk.Button(label="Record")
-        rec_btn.set_valign(Gtk.Align.CENTER)
-
-        def on_rec_click(_b: Gtk.Button, key_id: str = kid, e: Gtk.Entry = ent, btn: Gtk.Button = rec_btn) -> None:
-            if recording_target[0] and recording_target[0][0] == key_id:
-                stop_recording()
-                return
+        def on_reset_defaults(_b: Gtk.Button) -> None:
             stop_recording()
-            recording_target[0] = (key_id, e, btn)
-            btn.set_label("Press keys...")
-            btn.add_css_class("suggested-action")
+            defaults = get_default_keybinds()
+            for kid, val in defaults.items():
+                kb_map[kid] = val
+                if kid in entries_by_id:
+                    entries_by_id[kid].set_text(val)
+            mark_dirty()
+            notify_toast("Keybinds reset to defaults")
 
-        rec_btn.connect("clicked", on_rec_click)
-        row.add_suffix(ent)
-        row.add_suffix(rec_btn)
-        sc_exp.add_row(row)
+        reset_btn.connect("clicked", on_reset_defaults)
+        reset_row.add_suffix(reset_btn)
+        sc_exp.add_row(reset_row)
 
+        for kdef in KEYBIND_DEFINITIONS:
+            kid = kdef["id"]
+            row = Adw.ActionRow(title=kdef["label"])
+            ent = Gtk.Entry(text=str(kb_map.get(kid, kdef["default"])))
+            ent.set_width_chars(15)
+            ent.set_valign(Gtk.Align.CENTER)
+            entries_by_id[kid] = ent
+
+            def on_text_changed(e: Gtk.Entry, key_id: str = kid) -> None:
+                kb_map[key_id] = e.get_text().strip()
+                mark_dirty()
+
+            ent.connect("changed", on_text_changed)
+
+            rec_btn = Gtk.Button(label="Record")
+            rec_btn.set_valign(Gtk.Align.CENTER)
+
+            def on_rec_click(_b: Gtk.Button, key_id: str = kid, e: Gtk.Entry = ent, btn: Gtk.Button = rec_btn) -> None:
+                if recording_target[0] and recording_target[0][0] == key_id:
+                    stop_recording()
+                    return
+                stop_recording()
+                recording_target[0] = (key_id, e, btn)
+                btn.set_label("Press keys...")
+                btn.add_css_class("suggested-action")
+
+            rec_btn.connect("clicked", on_rec_click)
+            row.add_suffix(ent)
+            row.add_suffix(rec_btn)
+            sc_exp.add_row(row)
+
+    sc_exp.connect("notify::expanded", _populate_sc_exp)
     region_group.add(sc_exp)
     page.add(region_group)
     return page

@@ -53,6 +53,45 @@ def ensure_layer_shell_preloaded() -> None:
         pass
 
 
+def clean_process_preload_env() -> None:
+    """Remove libgtk4-layer-shell from current process LD_PRELOAD after it is mapped.
+
+    ld-linux only reads LD_PRELOAD at execve() time, so clearing it post-load keeps
+    layer-shell active in the current process while guaranteeing no child subprocess
+    (GTK3/Electron/Steam/pavucontrol/etc.) can ever inherit it.
+    """
+    raw = os.environ.get("LD_PRELOAD", "")
+    if not raw or "layer-shell" not in raw:
+        return
+    kept = [tok.strip() for tok in raw.replace(" ", ":").split(":") if tok.strip() and "layer-shell" not in tok]
+    if kept:
+        os.environ["LD_PRELOAD"] = ":".join(kept)
+    else:
+        os.environ.pop("LD_PRELOAD", None)
+
+
+def send_ui_daemon_cmd(cmd: str, sock_path: Path | str | None = None, timeout: float = 0.45) -> bool:
+    """Send a single-line command to the running pee-ui-daemon UNIX socket (~1ms)."""
+    import socket as _sock
+
+    if sock_path is None:
+        rt = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        path = os.path.join(rt, "pee-dotfiles", "ui-daemon.sock")
+    else:
+        path = str(sock_path)
+    if not os.path.exists(path):
+        return False
+    try:
+        with _sock.socket(_sock.AF_UNIX, _sock.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(path)
+            s.sendall((cmd.strip() + "\n").encode("utf-8"))
+            reply = s.recv(64)
+            return reply.startswith(b"OK")
+    except OSError:
+        return False
+
+
 def load_layer_shell() -> Any | None:
     """Ensure libgtk4-layer-shell is preloaded and return the gi Gtk4LayerShell module, or None."""
     ensure_layer_shell_preloaded()
@@ -62,6 +101,8 @@ def load_layer_shell() -> Any | None:
             break
         except OSError:
             continue
+
+    clean_process_preload_env()
 
     try:
         import gi  # type: ignore

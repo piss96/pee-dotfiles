@@ -24,6 +24,8 @@ from .paths import (
     MATUGEN_COLORS_FILE,
     REPO_DIR,
     SWAYNC_DIR,
+    UI_DAEMON_PID_FILE,
+    UI_DAEMON_SOCK_FILE,
     WAYBAR_AUTOHIDE_PID_FILE,
     WAYBAR_DIR,
     ensure_dirs,
@@ -1877,6 +1879,25 @@ def apply_all(settings: dict[str, Any], reload_services: bool = True) -> dict[st
     if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("pee-wallpaper-watcher"):
         _run_quiet(["pkill", "-f", "pee-wallpaper-watcher"])
         _run_bg(["pee-wallpaper-watcher"])
+
+    # Sync pre-warmed UI daemon (honor low_ram_mode; never self-kill if apply_all ran inside pee-ui-daemon)
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("pee-ui-daemon"):
+        from .ui.layer_shell import send_ui_daemon_cmd
+
+        low_ram = bool(settings.get("home", {}).get("low_ram_mode", False))
+        daemon_pid: int | None = None
+        if UI_DAEMON_PID_FILE.exists():
+            try:
+                daemon_pid = int(UI_DAEMON_PID_FILE.read_text(encoding="utf-8").strip())
+            except (ValueError, OSError):
+                daemon_pid = None
+        running_in_daemon = daemon_pid == os.getpid()
+        if low_ram:
+            if not running_in_daemon and UI_DAEMON_SOCK_FILE.exists():
+                send_ui_daemon_cmd("quit", sock_path=UI_DAEMON_SOCK_FILE, timeout=0.25)
+        elif not running_in_daemon:
+            if not send_ui_daemon_cmd("ping", sock_path=UI_DAEMON_SOCK_FILE, timeout=0.25):
+                _run_bg(["pee-ui-daemon"])
 
     # Sync Nightlight
     if shutil.which("pee-nightlight"):

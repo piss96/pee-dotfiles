@@ -1206,6 +1206,138 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         self.assertIsInstance(res, dict)
         self.assertEqual(res["class"], "discord")
 
+    def test_fast_ui_daemon_caches_and_lazy_startup(self) -> None:
+        import socket as _sock
+        import threading as _threading
+        from unittest import mock
+        import pee.ui.launcher_app as la
+        import pee.wallpaper as wp
+        from pee.settings import get_default_settings
+        from pee.ui.layer_shell import clean_process_preload_env, send_ui_daemon_cmd
+        from pee.ui.wallpaper_selector import _build_carousel_css
+
+        # 1. Fast .desktop parser + mtime-keyed APPS_CACHE_FILE hit and invalidation
+        apps_dir = self.tmp_path / "apps"
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        (apps_dir / "kitty.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=Kitty\nComment=Fast Terminal\nExec=kitty %u\nIcon=kitty\n",
+            encoding="utf-8",
+        )
+        (apps_dir / "hidden.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=Hidden\nExec=true\nNoDisplay=true\n",
+            encoding="utf-8",
+        )
+        cache_file = self.tmp_path / "apps-cache.json"
+        orig_cache = la.APPS_CACHE_FILE
+        try:
+            la.APPS_CACHE_FILE = cache_file
+            with mock.patch.object(la, "_desktop_app_dirs", return_value=[apps_dir]):
+                first = la.scan_applications()
+                self.assertEqual([e.title for e in first], ["Kitty"])
+                self.assertEqual(first[0].payload, "kitty")
+                self.assertTrue(cache_file.is_file())
+
+                # Second call must serve from disk cache without re-parsing .desktop files
+                with mock.patch.object(la, "_parse_desktop_entry_fast", side_effect=AssertionError("expected cache hit")):
+                    second = la.scan_applications()
+                self.assertEqual([e.title for e in second], ["Kitty"])
+        finally:
+            la.APPS_CACHE_FILE = orig_cache
+
+        # 2. Wallpaper items cache roundtrip (instant frame-0 load)
+        wp_dir = self.tmp_path / "wps"
+        wp_dir.mkdir(parents=True, exist_ok=True)
+        img_p = wp_dir / "01_test.jpg"
+        starter_jpg = REPO_ROOT / "assets" / "wallpapers" / "01_midnight_peak.jpg"
+        img_p.write_bytes(starter_jpg.read_bytes())
+        s = get_default_settings()
+        s["wallpaper"]["pictures_dir"] = str(wp_dir)
+        s["wallpaper"]["steam_workshop_dir"] = str(self.tmp_path / "no-steam")
+        orig_wp_caches = (wp.WALLPAPER_CACHE_FILE, wp.WALLPAPER_ITEMS_CACHE_FILE)
+        try:
+            wp.WALLPAPER_CACHE_FILE = self.tmp_path / "wp-idx.json"
+            wp.WALLPAPER_ITEMS_CACHE_FILE = self.tmp_path / "wp-items.json"
+            scanned = wp.scan_wallpapers(s)
+            self.assertEqual(len(scanned), 1)
+            self.assertTrue(wp.WALLPAPER_ITEMS_CACHE_FILE.is_file())
+            cached_wps = wp.load_cached_wallpapers(s)
+            self.assertEqual(len(cached_wps), 1)
+            self.assertEqual(cached_wps[0].source, scanned[0].source)
+            self.assertEqual(cached_wps[0].color_bucket, scanned[0].color_bucket)
+        finally:
+            wp.WALLPAPER_CACHE_FILE, wp.WALLPAPER_ITEMS_CACHE_FILE = orig_wp_caches
+
+        # 3. clean_process_preload_env strips libgtk4-layer-shell while preserving unrelated LD_PRELOAD entries
+        orig_preload = os.environ.get("LD_PRELOAD")
+        try:
+            os.environ["LD_PRELOAD"] = "/usr/lib/libgtk4-layer-shell.so.0:/usr/lib/libfoo.so"
+            clean_process_preload_env()
+            self.assertEqual(os.environ.get("LD_PRELOAD"), "/usr/lib/libfoo.so")
+
+            os.environ["LD_PRELOAD"] = "/usr/lib/libgtk4-layer-shell.so.0"
+            clean_process_preload_env()
+            self.assertNotIn("LD_PRELOAD", os.environ)
+        finally:
+            if orig_preload is None:
+                os.environ.pop("LD_PRELOAD", None)
+            else:
+                os.environ["LD_PRELOAD"] = orig_preload
+
+        # 4. send_ui_daemon_cmd roundtrip over UNIX domain socket
+        sock_path = self.tmp_path / "ui-daemon.sock"
+        self.assertFalse(send_ui_daemon_cmd("ping", sock_path=sock_path))
+        seen_cmds: list[str] = []
+
+        def _mock_daemon() -> None:
+            srv = _sock.socket(_sock.AF_UNIX, _sock.SOCK_STREAM)
+            srv.bind(str(sock_path))
+            srv.listen(2)
+            for _ in range(2):
+                conn, _ = srv.accept()
+                with conn:
+                    cmd = conn.recv(128).decode("utf-8").strip()
+                    seen_cmds.append(cmd)
+                    conn.sendall(b"OK\n" if cmd != "bad" else b"ERR\n")
+            srv.close()
+
+        t = _threading.Thread(target=_mock_daemon, daemon=True)
+        t.start()
+        for _ in range(40):
+            if sock_path.exists():
+                break
+            __import__("time").sleep(0.01)
+
+        self.assertTrue(send_ui_daemon_cmd("launcher:clipboard", sock_path=sock_path))
+        self.assertFalse(send_ui_daemon_cmd("bad", sock_path=sock_path))
+        t.join(timeout=2)
+        self.assertEqual(seen_cmds, ["launcher:clipboard", "bad"])
+
+        # 5. Structural checks: lazy Settings page imports, combined swatch CSS, zero-import triggers, Hyprland wiring
+        settings_src = (REPO_ROOT / "lib" / "pee" / "ui" / "settings_app.py").read_text(encoding="utf-8")
+        self.assertNotIn("from .pages.", settings_src)
+        self.assertIn("_load_page_builder", settings_src)
+        self.assertIn("def open_settings_window(", settings_src)
+
+        wp_css = _build_carousel_css("#89b4fa")
+        self.assertEqual(wp_css.count("{"), wp_css.count("}"))
+        for bucket, _hx in wp.COLOR_BUCKETS:
+            self.assertIn(f".wp-swatch-{bucket} {{", wp_css)
+
+        for bin_name in ("pee-launcher", "pee-wallpaper-selector", "pee-settings"):
+            src = (REPO_ROOT / "bin" / bin_name).read_text(encoding="utf-8")
+            self.assertIn("_try_ui_daemon", src)
+            # Ensure zero top-level pee.* imports before socket trigger runs
+            top_block = src.split("def main(", 1)[0]
+            self.assertNotIn("from pee.", top_block)
+            self.assertNotIn("import gi", top_block)
+
+        self.assertTrue((REPO_ROOT / "bin" / "pee-ui-daemon").is_file())
+        autostart_src = (REPO_ROOT / "config" / "hypr" / "lua" / "autostart.lua").read_text(encoding="utf-8")
+        self.assertIn('hl.exec_cmd("pee-ui-daemon")', autostart_src)
+        wr_src = (REPO_ROOT / "config" / "hypr" / "lua" / "windowrules.lua").read_text(encoding="utf-8")
+        self.assertIn('name = "pee-settings-daemon"', wr_src)
+        self.assertIn("dev\\\\.piss96\\\\.pee\\\\.UIDaemon", wr_src)
+
 
 if __name__ == "__main__":
     unittest.main()

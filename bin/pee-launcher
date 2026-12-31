@@ -3,20 +3,103 @@
 
 from __future__ import annotations
 
-import argparse
+import os
+import socket
 import sys
+import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+_VALID_TABS = ("applications", "history", "clipboard")
+_LS_CANDIDATES = (
+    "/usr/lib/libgtk4-layer-shell.so.0",
+    "/usr/lib/libgtk4-layer-shell.so",
+    "/usr/lib64/libgtk4-layer-shell.so.0",
+    "/usr/lib64/libgtk4-layer-shell.so",
+    "/usr/local/lib/libgtk4-layer-shell.so.0",
+    "/usr/local/lib/libgtk4-layer-shell.so",
+)
 
-from pee.ui.launcher_app import launch_launcher
+
+def _runtime_sock_path() -> str:
+    env_rt = os.environ.get("XDG_RUNTIME_DIR")
+    if env_rt and os.path.isdir(env_rt) and os.access(env_rt, os.W_OK):
+        base = env_rt
+    else:
+        default_rt = f"/run/user/{os.getuid()}"
+        base = default_rt if (os.path.isdir(default_rt) and os.access(default_rt, os.W_OK)) else os.path.join(tempfile.gettempdir(), f"pee-runtime-{os.getuid()}")
+    return os.path.join(base, "pee-dotfiles", "ui-daemon.sock")
+
+
+def _try_ui_daemon(cmd: str) -> bool:
+    sock_path = _runtime_sock_path()
+    if not os.path.exists(sock_path):
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(0.45)
+            s.connect(sock_path)
+            s.sendall((cmd + "\n").encode("utf-8"))
+            return s.recv(64).startswith(b"OK")
+    except OSError:
+        return False
+
+
+def _preload_layer_shell_early() -> None:
+    if not os.environ.get("WAYLAND_DISPLAY") or os.environ.get("PEE_LS_PRELOADED") == "1":
+        return
+    existing = os.environ.get("LD_PRELOAD", "")
+    if "libgtk4-layer-shell" in existing:
+        os.environ["PEE_LS_PRELOADED"] = "1"
+        return
+    for lib in _LS_CANDIDATES:
+        if os.path.exists(lib):
+            env = os.environ.copy()
+            env["LD_PRELOAD"] = f"{lib}:{existing}" if existing else lib
+            env["PEE_LS_PRELOADED"] = "1"
+            try:
+                os.execvpe(sys.executable, [sys.executable, *sys.argv], env)
+            except OSError:
+                pass
+            return
+
+
+def _parse_tab(argv: list[str]) -> str | None:
+    if any(a in ("-h", "--help") for a in argv):
+        import argparse
+
+        parser = argparse.ArgumentParser(description="pee-dotfiles Launcher")
+        parser.add_argument("--tab", choices=list(_VALID_TABS), default=None)
+        return parser.parse_args(argv).tab
+
+    tab: str | None = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--tab" and i + 1 < len(argv):
+            tab = argv[i + 1]
+            i += 2
+        elif arg.startswith("--tab="):
+            tab = arg.split("=", 1)[1]
+            i += 1
+        else:
+            i += 1
+    if tab is not None and tab not in _VALID_TABS:
+        sys.stderr.write(f"pee-launcher: invalid --tab '{tab}' (expected one of {', '.join(_VALID_TABS)})\n")
+        raise SystemExit(2)
+    return tab
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="pee-dotfiles Launcher")
-    parser.add_argument("--tab", choices=["applications", "history", "clipboard"], default=None)
-    args = parser.parse_args()
-    return launch_launcher(initial_tab=args.tab)
+    tab = _parse_tab(sys.argv[1:])
+    cmd = f"launcher:{tab}" if tab else "launcher"
+    if _try_ui_daemon(cmd):
+        return 0
+
+    _preload_layer_shell_early()
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+    from pee.ui.launcher_app import launch_launcher
+
+    return launch_launcher(initial_tab=tab)
 
 
 if __name__ == "__main__":

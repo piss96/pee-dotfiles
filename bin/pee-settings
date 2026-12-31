@@ -3,20 +3,70 @@
 
 from __future__ import annotations
 
-import argparse
+import os
+import socket
 import sys
+import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
-from pee.ui.settings_app import launch_settings
+def _runtime_sock_path() -> str:
+    env_rt = os.environ.get("XDG_RUNTIME_DIR")
+    if env_rt and os.path.isdir(env_rt) and os.access(env_rt, os.W_OK):
+        base = env_rt
+    else:
+        default_rt = f"/run/user/{os.getuid()}"
+        base = default_rt if (os.path.isdir(default_rt) and os.access(default_rt, os.W_OK)) else os.path.join(tempfile.gettempdir(), f"pee-runtime-{os.getuid()}")
+    return os.path.join(base, "pee-dotfiles", "ui-daemon.sock")
+
+
+def _try_ui_daemon(cmd: str) -> bool:
+    sock_path = _runtime_sock_path()
+    if not os.path.exists(sock_path):
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(0.45)
+            s.connect(sock_path)
+            s.sendall((cmd + "\n").encode("utf-8"))
+            return s.recv(64).startswith(b"OK")
+    except OSError:
+        return False
+
+
+def _parse_page(argv: list[str]) -> str | None:
+    if any(a in ("-h", "--help") for a in argv):
+        import argparse
+
+        parser = argparse.ArgumentParser(description="pee-dotfiles Settings")
+        parser.add_argument("--page", default="home", help="Initial sidebar section (home, wallpaper, screen, waybar, ...)")
+        return parser.parse_args(argv).page
+
+    page: str | None = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--page" and i + 1 < len(argv):
+            page = argv[i + 1]
+            i += 2
+        elif arg.startswith("--page="):
+            page = arg.split("=", 1)[1]
+            i += 1
+        else:
+            i += 1
+    return page
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="pee-dotfiles Settings")
-    parser.add_argument("--page", default="home", help="Initial sidebar section (home, wallpaper, screen, waybar, ...)")
-    args = parser.parse_args()
-    return launch_settings(initial_page=args.page)
+    page = _parse_page(sys.argv[1:])
+    cmd = f"settings:{page}" if page else "settings"
+    if _try_ui_daemon(cmd):
+        return 0
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+    from pee.ui.settings_app import launch_settings
+
+    return launch_settings(initial_page=page or "home")
 
 
 if __name__ == "__main__":

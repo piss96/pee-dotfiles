@@ -33,6 +33,9 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("pee-wallpaper-daemon restore")
     hl.exec_cmd("pee-wallpaper-watcher")
 
+    -- Pre-warmed shared GTK4/Adw UI daemon for instant Super+D / Super+W / Super+H (auto-skips in low_ram_mode)
+    hl.exec_cmd("pee-ui-daemon")
+
     -- Lightweight battery / charger / auto-power-saver event watcher & cpupower governor sync
     hl.exec_cmd("pee-perf set-profile")
     hl.exec_cmd("pee-syswatcher")

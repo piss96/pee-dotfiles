@@ -10,14 +10,26 @@ Flagship studio-grade transparent Wayland layer-shell overlay:
 
 from __future__ import annotations
 
+import hashlib
 import math
-import subprocess
+import os
 import threading
 from pathlib import Path
 from typing import Any
 
+from ..paths import WALLPAPER_THUMBS_DIR
 from ..settings import load_settings
-from ..wallpaper import COLOR_BUCKETS, WallpaperItem, filter_wallpapers, scan_wallpapers
+from ..wallpaper import (
+    COLOR_BUCKETS,
+    WallpaperItem,
+    filter_wallpapers,
+    load_cached_wallpapers,
+    scan_wallpapers,
+)
+
+_WP_CSS_PROVIDERS: dict[int, Any] = {}
+_WP_CSS_ACCENTS: dict[int, str] = {}
+_THUMB_MAX_DIM = 560
 
 
 def _hex_to_rgb_f(hex_color: str) -> tuple[float, float, float]:
@@ -32,6 +44,10 @@ def _hex_to_rgb_f(hex_color: str) -> tuple[float, float, float]:
 
 def _build_carousel_css(accent_hex: str) -> str:
     r, g, b = (int(c * 255) for c in _hex_to_rgb_f(accent_hex))
+    swatch_rules = "\n".join(
+        f".wp-swatch-{bucket} {{ background-color: {hex_color}; }}"
+        for bucket, hex_color in COLOR_BUCKETS
+    )
     return f"""
 window.wp-selector-window,
 window.wp-selector-window.background {{
@@ -90,6 +106,8 @@ window.wp-selector-window.background {{
     transform: scale(1.14);
 }}
 
+{swatch_rules}
+
 .wp-search-pill {{
     background-color: rgba(16, 20, 32, 0.64);
     background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.03) 60%);
@@ -135,49 +153,124 @@ window.wp-selector-window.background {{
 """
 
 
-def launch_wallpaper_selector() -> int:
-    from .layer_shell import is_layer_shell_available, load_layer_shell
+def _apply_carousel_css(display: Any, accent_hex: str) -> None:
     from .theme import load_css
+    import gi  # type: ignore
 
-    Gtk4LayerShell = load_layer_shell()
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk  # type: ignore
+
+    norm = str(accent_hex or "#89b4fa").strip().lower()
+    key = id(display)
+    prov = _WP_CSS_PROVIDERS.get(key)
+    if prov is not None and _WP_CSS_ACCENTS.get(key) == norm:
+        return
+    if prov is None:
+        prov = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(display, prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        _WP_CSS_PROVIDERS[key] = prov
+    load_css(prov, _build_carousel_css(norm))
+    _WP_CSS_ACCENTS[key] = norm
+
+
+def _thumb_cache_path(src: Path, max_dim: int = _THUMB_MAX_DIM) -> Path | None:
+    try:
+        st = src.stat()
+    except OSError:
+        return None
+    digest = hashlib.sha1(f"{src}|{st.st_mtime_ns}|{st.st_size}|{max_dim}".encode("utf-8")).hexdigest()
+    return WALLPAPER_THUMBS_DIR / f"{digest}.png"
+
+
+def load_wallpaper_thumbnail_surface(path: str, max_dim: int = _THUMB_MAX_DIM) -> Any | None:
+    """Load a scaled Cairo ImageSurface via C-speed disk-cached PNG thumbnails.
+
+    Warm hits bypass GdkPixbuf and Python pixel loops completely (~1-2ms in libpng/Cairo).
+    Cold misses scale via native GdkPixbuf, persist an atomic PNG thumbnail, and load via Cairo.
+    """
+    p = Path(path)
+    if not p.is_file():
+        return None
+
+    import cairo  # type: ignore
+
+    thumb_path = _thumb_cache_path(p, max_dim=max_dim)
+    if thumb_path is not None and thumb_path.is_file():
+        try:
+            return cairo.ImageSurface.create_from_png(str(thumb_path))
+        except Exception:
+            thumb_path.unlink(missing_ok=True)
+
+    try:
+        import gi  # type: ignore
+
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf  # type: ignore
+
+        scaled = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(p), max_dim, max_dim, True)
+        if scaled is None:
+            return None
+        sw, sh = scaled.get_width(), scaled.get_height()
+        if sw <= 0 or sh <= 0:
+            return None
+
+        if thumb_path is not None:
+            try:
+                WALLPAPER_THUMBS_DIR.mkdir(parents=True, exist_ok=True)
+                tmp_path = thumb_path.with_name(f".{thumb_path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+                scaled.savev(str(tmp_path), "png", [], [])
+                os.replace(tmp_path, thumb_path)
+                return cairo.ImageSurface.create_from_png(str(thumb_path))
+            except Exception:
+                pass
+
+        # Fallback if cache directory is unwritable
+        if not scaled.get_has_alpha():
+            scaled = scaled.add_alpha(False, 0, 0, 0)
+        stride = cairo.ImageSurface.format_stride_for_width(cairo.FORMAT_ARGB32, sw)
+        raw = scaled.get_pixels()
+        rowstride = scaled.get_rowstride()
+        buf = bytearray(stride * sh)
+        for y in range(sh):
+            src_row = raw[y * rowstride : y * rowstride + sw * 4]
+            dst_off = y * stride
+            buf[dst_off : dst_off + sw * 4 : 4] = src_row[2::4]
+            buf[dst_off + 1 : dst_off + sw * 4 : 4] = src_row[1::4]
+            buf[dst_off + 2 : dst_off + sw * 4 : 4] = src_row[0::4]
+            buf[dst_off + 3 : dst_off + sw * 4 : 4] = src_row[3::4]
+        return cairo.ImageSurface.create_for_data(buf, cairo.FORMAT_ARGB32, sw, sh, stride)
+    except Exception:
+        return None
+
+
+def _items_signature(items: list[WallpaperItem]) -> list[tuple[str, str, str, str, str]]:
+    return [(it.kind, it.source, it.title, it.preview, it.color_bucket) for it in items]
+
+
+def open_wallpaper_window(
+    app: Any,
+    Gtk4LayerShell: Any | None,
+    *,
+    shared_state: dict[str, Any] | None = None,
+) -> Any:
+    """Build and present the Slanted Carousel Wallpaper Selector inside any Gtk/Adw Application."""
+    from .layer_shell import is_layer_shell_available, spawn_detached
+    from .theme import resolve_theme_accent
 
     import cairo  # type: ignore
     import gi  # type: ignore
 
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
-    gi.require_version("GdkPixbuf", "2.0")
-    from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # type: ignore
+    from gi.repository import Gdk, GLib, Gtk  # type: ignore
 
-    def _pixbuf_to_cairo_surface(path: str, target_w: int, target_h: int) -> cairo.ImageSurface | None:
-        p = Path(path)
-        if not p.is_file():
-            return None
-        try:
-            max_dim = max(target_w, target_h, 420)
-            scaled = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(p), max_dim, max_dim, True)
-            if scaled is None:
-                return None
-            sw, sh = scaled.get_width(), scaled.get_height()
-            if sw <= 0 or sh <= 0:
-                return None
-            if not scaled.get_has_alpha():
-                scaled = scaled.add_alpha(False, 0, 0, 0)
+    settings = load_settings()
+    accent = resolve_theme_accent(settings)
 
-            stride = cairo.ImageSurface.format_stride_for_width(cairo.FORMAT_ARGB32, sw)
-            raw = scaled.get_pixels()
-            rowstride = scaled.get_rowstride()
-            buf = bytearray(stride * sh)
-            for y in range(sh):
-                src_row = raw[y * rowstride : y * rowstride + sw * 4]
-                dst_off = y * stride
-                buf[dst_off : dst_off + sw * 4 : 4] = src_row[2::4]
-                buf[dst_off + 1 : dst_off + sw * 4 : 4] = src_row[1::4]
-                buf[dst_off + 2 : dst_off + sw * 4 : 4] = src_row[0::4]
-                buf[dst_off + 3 : dst_off + sw * 4 : 4] = src_row[3::4]
-            return cairo.ImageSurface.create_for_data(buf, cairo.FORMAT_ARGB32, sw, sh, stride)
-        except Exception:
-            return None
+    if shared_state is not None:
+        surface_cache: dict[str, Any] = shared_state.setdefault("surface_cache", {})
+    else:
+        surface_cache = {}
 
     def _draw_parallelogram(cr: cairo.Context, x: float, y: float, w: float, h: float, slant: float) -> None:
         cr.new_path()
@@ -195,10 +288,18 @@ def launch_wallpaper_selector() -> int:
         cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
         cr.close_path()
 
+    closed = [False]
+
     class SlantedCarousel(Gtk.DrawingArea):
         """High-FPS hardware-light Cairo slanted parallelogram carousel."""
 
-        def __init__(self, accent_rgb: tuple[float, float, float], on_focus_changed: Any, on_apply: Any, on_close: Any) -> None:
+        def __init__(
+            self,
+            accent_rgb: tuple[float, float, float],
+            on_focus_changed: Any,
+            on_apply: Any,
+            on_close: Any,
+        ) -> None:
             super().__init__()
             self.accent_rgb = accent_rgb
             self.on_focus_changed = on_focus_changed
@@ -211,7 +312,7 @@ def launch_wallpaper_selector() -> int:
             self.hover_idx: int | None = None
             self._anim_id: int | None = None
             self._hitboxes: list[tuple[int, float, float, float, float, float]] = []
-            self._surface_cache: dict[str, cairo.ImageSurface | None] = {}
+            self._surface_cache = surface_cache
             self._loading: set[str] = set()
 
             self.set_hexpand(True)
@@ -230,6 +331,14 @@ def launch_wallpaper_selector() -> int:
             click = Gtk.GestureClick(button=1)
             click.connect("pressed", self._on_click)
             self.add_controller(click)
+
+        def stop_anim(self) -> None:
+            if self._anim_id is not None:
+                try:
+                    GLib.source_remove(self._anim_id)
+                except Exception:
+                    pass
+                self._anim_id = None
 
         def set_items(self, items: list[WallpaperItem]) -> None:
             self.items = items
@@ -272,6 +381,9 @@ def launch_wallpaper_selector() -> int:
             self._anim_id = GLib.timeout_add(16, self._tick)
 
         def _tick(self) -> bool:
+            if closed[0]:
+                self._anim_id = None
+                return False
             diff = self.selected_idx - self.visual_pos
             if abs(diff) < 0.006:
                 self.visual_pos = float(self.selected_idx)
@@ -309,7 +421,7 @@ def launch_wallpaper_selector() -> int:
             else:
                 self.on_close()
 
-        def _ensure_surface_async(self, item: WallpaperItem, w: int, h: int) -> cairo.ImageSurface | None:
+        def _ensure_surface_async(self, item: WallpaperItem) -> cairo.ImageSurface | None:
             key = item.preview or item.source
             if not key:
                 return None
@@ -319,15 +431,16 @@ def launch_wallpaper_selector() -> int:
                 self._loading.add(key)
 
                 def worker() -> None:
-                    surf = _pixbuf_to_cairo_surface(key, max(520, w), max(380, h))
+                    surf = load_wallpaper_thumbnail_surface(key, max_dim=_THUMB_MAX_DIM)
 
                     def done() -> bool:
-                        if len(self._surface_cache) > 48:
+                        if len(self._surface_cache) >= 48:
                             oldest = next(iter(self._surface_cache))
                             self._surface_cache.pop(oldest, None)
                         self._surface_cache[key] = surf
                         self._loading.discard(key)
-                        self.queue_draw()
+                        if not closed[0]:
+                            self.queue_draw()
                         return False
 
                     GLib.idle_add(done)
@@ -411,7 +524,7 @@ def launch_wallpaper_selector() -> int:
                 cr.set_source_rgba(0.08, 0.09, 0.13, 0.94)
                 cr.paint()
 
-                surf = self._ensure_surface_async(item, int(center_w + slant), int(center_h))
+                surf = self._ensure_surface_async(item)
                 if surf is not None:
                     sw, sh = surf.get_width(), surf.get_height()
                     box_w = w + slant
@@ -466,264 +579,297 @@ def launch_wallpaper_selector() -> int:
                 cr.stroke()
                 cr.restore()
 
+    initial_items: list[WallpaperItem] = []
+    if shared_state is not None and shared_state.get("items"):
+        initial_items = list(shared_state["items"])
+    else:
+        cached = load_cached_wallpapers(settings)
+        if cached:
+            initial_items = cached
+
+    state: dict[str, Any] = {
+        "all_items": initial_items,
+        "live_only": False,
+        "color_filter": "all",
+        "query": "",
+        "apply_target": "desktop",
+    }
+
+    win = Gtk.ApplicationWindow(application=app, title="pee-wallpaper-selector")
+    win.add_css_class("wp-selector-window")
+    win.set_decorated(False)
+    _apply_carousel_css(win.get_display(), accent)
+
+    if is_layer_shell_available(Gtk4LayerShell) and Gtk4LayerShell is not None:
+        Gtk4LayerShell.init_for_window(win)
+        Gtk4LayerShell.set_layer(win, Gtk4LayerShell.Layer.OVERLAY)
+        Gtk4LayerShell.set_namespace(win, "pee-wallpaper-selector")
+        Gtk4LayerShell.set_keyboard_mode(win, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
+        for edge in (
+            Gtk4LayerShell.Edge.TOP,
+            Gtk4LayerShell.Edge.BOTTOM,
+            Gtk4LayerShell.Edge.LEFT,
+            Gtk4LayerShell.Edge.RIGHT,
+        ):
+            Gtk4LayerShell.set_anchor(win, edge, True)
+        Gtk4LayerShell.set_exclusive_zone(win, -1)
+    else:
+        win.set_default_size(1440, 760)
+
+    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+    outer.set_valign(Gtk.Align.CENTER)
+    outer.set_hexpand(True)
+    outer.set_vexpand(True)
+
+    # Top floating pill bar
+    pill_holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    pill_holder.set_halign(Gtk.Align.CENTER)
+
+    pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    pill.add_css_class("wp-pill-bar")
+
+    all_btn = Gtk.Button(icon_name="view-grid-symbolic", tooltip_text="All Wallpapers (Pictures + GIF + Wallpaper Engine)")
+    all_btn.add_css_class("wp-pill-icon")
+    all_btn.add_css_class("wp-pill-icon-active")
+
+    live_btn = Gtk.Button(icon_name="media-playback-start-symbolic", tooltip_text="Live Wallpapers Only (Steam Wallpaper Engine & GIF)")
+    live_btn.add_css_class("wp-pill-icon")
+
+    pill.append(all_btn)
+    pill.append(live_btn)
+
+    swatch_btns: dict[str, Gtk.Button] = {}
+    for bucket, _hex_color in COLOR_BUCKETS:
+        sw = Gtk.Button(tooltip_text=f"Filter by {bucket.title()} (click again to clear)")
+        sw.add_css_class("wp-swatch")
+        sw.add_css_class(f"wp-swatch-{bucket}")
+        swatch_btns[bucket] = sw
+        pill.append(sw)
+
+    search_toggle_btn = Gtk.Button(icon_name="system-search-symbolic", tooltip_text="Search Wallpapers (/)")
+    search_toggle_btn.add_css_class("wp-pill-icon")
+    pill.append(search_toggle_btn)
+
+    pill_holder.append(pill)
+
+    search_revealer = Gtk.Revealer()
+    search_revealer.set_transition_duration(140)
+    search_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+    search_entry = Gtk.SearchEntry(placeholder_text="Search wallpapers by title...")
+    search_entry.add_css_class("wp-search-pill")
+    search_revealer.set_child(search_entry)
+    pill_holder.append(search_revealer)
+
+    outer.append(pill_holder)
+
+    caption_lbl = Gtk.Label(label="Scanning wallpapers...")
+    target_btn = Gtk.Button(label="Target: Desktop")
+    target_btn.add_css_class("wp-target-btn")
+
+    def on_focus_changed(item: WallpaperItem | None, idx: int, total: int) -> None:
+        if item is None:
+            caption_lbl.set_label("No wallpapers found")
+        else:
+            kind_str = "Steam Wallpaper Engine" if item.kind == "wallpaper_engine" else ("Animated GIF" if item.kind == "gif" else "Picture")
+            caption_lbl.set_label(f"{item.title}  •  {kind_str}  ({idx + 1}/{total})")
+
+    def apply_item(item: WallpaperItem) -> None:
+        if state["apply_target"] == "lockscreen":
+            spawn_detached(["pee-wallpaper-daemon", "set-lockscreen", item.preview or item.source])
+        elif state["apply_target"] == "greeter":
+            spawn_detached(["pee-wallpaper-daemon", "set-greeter", item.preview or item.source])
+        else:
+            spawn_detached(
+                [
+                    "pee-wallpaper-daemon",
+                    "set",
+                    "--type",
+                    item.kind,
+                    "--source",
+                    item.source,
+                    "--title",
+                    item.title,
+                    "--preview",
+                    item.preview,
+                ]
+            )
+        win.close()
+
+    carousel = SlantedCarousel(
+        accent_rgb=_hex_to_rgb_f(accent),
+        on_focus_changed=on_focus_changed,
+        on_apply=apply_item,
+        on_close=win.close,
+    )
+    carousel.set_size_request(-1, 480)
+    outer.append(carousel)
+
+    def _on_close_req(*_args: Any) -> bool:
+        closed[0] = True
+        carousel.stop_anim()
+        return False
+
+    win.connect("close-request", _on_close_req)
+
+    bottom_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    bottom_box.set_halign(Gtk.Align.CENTER)
+
+    bottom_pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    bottom_pill.set_halign(Gtk.Align.CENTER)
+    bottom_pill.add_css_class("wp-caption-pill")
+    bottom_pill.append(caption_lbl)
+    bottom_pill.append(target_btn)
+    bottom_box.append(bottom_pill)
+
+    hint = Gtk.Label(label="← → / Scroll: Browse   •   Click Center / Enter: Apply   •   /: Search   •   Esc: Close")
+    hint.add_css_class("wp-hint-lbl")
+    bottom_box.append(hint)
+    outer.append(bottom_box)
+
+    targets = [("desktop", "Target: Desktop"), ("lockscreen", "Target: Lockscreen"), ("greeter", "Target: Greeter")]
+    t_idx = [0]
+
+    def cycle_target(_b: Gtk.Button) -> None:
+        t_idx[0] = (t_idx[0] + 1) % len(targets)
+        state["apply_target"] = targets[t_idx[0]][0]
+        target_btn.set_label(targets[t_idx[0]][1])
+
+    target_btn.connect("clicked", cycle_target)
+
+    def refresh_filter() -> None:
+        filtered = filter_wallpapers(
+            state["all_items"],
+            query=state["query"],
+            live_filter="live" if state["live_only"] else "all",
+            color_bucket=state["color_filter"],
+        )
+        carousel.set_items(filtered)
+
+    def set_mode(live_only: bool) -> None:
+        state["live_only"] = live_only
+        if live_only:
+            all_btn.remove_css_class("wp-pill-icon-active")
+            live_btn.add_css_class("wp-pill-icon-active")
+        else:
+            live_btn.remove_css_class("wp-pill-icon-active")
+            all_btn.add_css_class("wp-pill-icon-active")
+        refresh_filter()
+
+    all_btn.connect("clicked", lambda *_: set_mode(False))
+    live_btn.connect("clicked", lambda *_: set_mode(not state["live_only"]))
+
+    def toggle_color(bucket: str) -> None:
+        state["color_filter"] = "all" if state["color_filter"] == bucket else bucket
+        for k, b in swatch_btns.items():
+            if k == state["color_filter"]:
+                b.add_css_class("wp-swatch-active")
+            else:
+                b.remove_css_class("wp-swatch-active")
+        refresh_filter()
+
+    for bucket, sw in swatch_btns.items():
+        sw.connect("clicked", lambda _b, k=bucket: toggle_color(k))
+
+    def toggle_search() -> None:
+        opening = not search_revealer.get_reveal_child()
+        search_revealer.set_reveal_child(opening)
+        if opening:
+            search_toggle_btn.add_css_class("wp-pill-icon-active")
+            search_entry.grab_focus()
+        else:
+            search_toggle_btn.remove_css_class("wp-pill-icon-active")
+            search_entry.set_text("")
+            state["query"] = ""
+            refresh_filter()
+
+    search_toggle_btn.connect("clicked", lambda *_: toggle_search())
+    search_entry.connect("search-changed", lambda e: (state.__setitem__("query", e.get_text()), refresh_filter()))
+
+    def on_key(_c: Any, keyval: int, _kc: int, _key_state: Gdk.ModifierType) -> bool:
+        if keyval == Gdk.KEY_Escape:
+            if search_revealer.get_reveal_child():
+                toggle_search()
+                return True
+            win.close()
+            return True
+        if search_entry.has_focus():
+            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+                sel = carousel.get_selected()
+                if sel:
+                    apply_item(sel)
+                return True
+            return False
+        if keyval in (Gdk.KEY_Right, Gdk.KEY_l, Gdk.KEY_L):
+            carousel.move_selection(1)
+            return True
+        if keyval in (Gdk.KEY_Left, Gdk.KEY_h, Gdk.KEY_H):
+            carousel.move_selection(-1)
+            return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+            sel = carousel.get_selected()
+            if sel:
+                apply_item(sel)
+            return True
+        if keyval == Gdk.KEY_slash:
+            toggle_search()
+            return True
+        return False
+
+    key_ctrl = Gtk.EventControllerKey()
+    key_ctrl.connect("key-pressed", on_key)
+    win.add_controller(key_ctrl)
+
+    # Render cached wallpapers immediately on frame 0 so there is zero blank flash
+    initial_sig = _items_signature(state["all_items"]) if state["all_items"] else None
+    if state["all_items"]:
+        refresh_filter()
+
+    # Silently refresh from disk / Steam Workshop in the background
+    def load_async() -> None:
+        def worker() -> None:
+            scanned = scan_wallpapers(settings)
+            if shared_state is not None:
+                shared_state["items"] = scanned
+            new_sig = _items_signature(scanned)
+            if initial_sig is not None and new_sig == initial_sig:
+                return
+
+            def done() -> bool:
+                if closed[0]:
+                    return False
+                state["all_items"] = scanned
+                refresh_filter()
+                return False
+
+            GLib.idle_add(done)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    load_async()
+    win.set_child(outer)
+    win.present()
+    return win
+
+
+def launch_wallpaper_selector() -> int:
+    from .layer_shell import load_layer_shell
+
+    Gtk4LayerShell = load_layer_shell()
+
+    import gi  # type: ignore
+
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk  # type: ignore
+
     class WallpaperSelectorApp(Gtk.Application):
         def __init__(self) -> None:
             super().__init__(application_id="dev.piss96.pee.WallpaperSelector")
-            self.settings = load_settings()
-            self.all_items: list[WallpaperItem] = []
-            self.live_only = False
-            self.color_filter = "all"
-            self.query = ""
-            self.apply_target = "desktop"
 
         def do_activate(self) -> None:
             existing = self.get_active_window()
             if existing is not None:
                 existing.close()
                 return
-
-            from .theme import resolve_theme_accent
-
-            accent = resolve_theme_accent(self.settings)
-            win = Gtk.ApplicationWindow(application=self, title="pee-wallpaper-selector")
-            win.add_css_class("wp-selector-window")
-            win.set_decorated(False)
-
-            prov = Gtk.CssProvider()
-            load_css(prov, _build_carousel_css(accent))
-            Gtk.StyleContext.add_provider_for_display(win.get_display(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-
-            if is_layer_shell_available(Gtk4LayerShell) and Gtk4LayerShell is not None:
-                Gtk4LayerShell.init_for_window(win)
-                Gtk4LayerShell.set_layer(win, Gtk4LayerShell.Layer.OVERLAY)
-                Gtk4LayerShell.set_namespace(win, "pee-wallpaper-selector")
-                Gtk4LayerShell.set_keyboard_mode(win, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
-                for edge in (
-                    Gtk4LayerShell.Edge.TOP,
-                    Gtk4LayerShell.Edge.BOTTOM,
-                    Gtk4LayerShell.Edge.LEFT,
-                    Gtk4LayerShell.Edge.RIGHT,
-                ):
-                    Gtk4LayerShell.set_anchor(win, edge, True)
-                Gtk4LayerShell.set_exclusive_zone(win, -1)
-            else:
-                win.set_default_size(1440, 760)
-
-            outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-            outer.set_valign(Gtk.Align.CENTER)
-            outer.set_hexpand(True)
-            outer.set_vexpand(True)
-
-            # Top floating pill bar
-            pill_holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            pill_holder.set_halign(Gtk.Align.CENTER)
-
-            pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            pill.add_css_class("wp-pill-bar")
-
-            all_btn = Gtk.Button(icon_name="view-grid-symbolic", tooltip_text="All Wallpapers (Pictures + GIF + Wallpaper Engine)")
-            all_btn.add_css_class("wp-pill-icon")
-            all_btn.add_css_class("wp-pill-icon-active")
-
-            live_btn = Gtk.Button(icon_name="media-playback-start-symbolic", tooltip_text="Live Wallpapers Only (Steam Wallpaper Engine & GIF)")
-            live_btn.add_css_class("wp-pill-icon")
-
-            pill.append(all_btn)
-            pill.append(live_btn)
-
-            swatch_btns: dict[str, Gtk.Button] = {}
-            for bucket, hex_color in COLOR_BUCKETS:
-                sw = Gtk.Button(tooltip_text=f"Filter by {bucket.title()} (click again to clear)")
-                sw.add_css_class("wp-swatch")
-                sp = Gtk.CssProvider()
-                load_css(sp, f"button {{ background-color: {hex_color}; }}")
-                sw.get_style_context().add_provider(sp, Gtk.STYLE_PROVIDER_PRIORITY_USER)
-                swatch_btns[bucket] = sw
-                pill.append(sw)
-
-            search_toggle_btn = Gtk.Button(icon_name="system-search-symbolic", tooltip_text="Search Wallpapers (/)")
-            search_toggle_btn.add_css_class("wp-pill-icon")
-            pill.append(search_toggle_btn)
-
-            pill_holder.append(pill)
-
-            search_revealer = Gtk.Revealer()
-            search_revealer.set_transition_duration(150)
-            search_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
-            search_entry = Gtk.SearchEntry(placeholder_text="Search wallpapers by title...")
-            search_entry.add_css_class("wp-search-pill")
-            search_revealer.set_child(search_entry)
-            pill_holder.append(search_revealer)
-
-            outer.append(pill_holder)
-
-            caption_lbl = Gtk.Label(label="Scanning wallpapers...")
-            target_btn = Gtk.Button(label="Target: Desktop")
-            target_btn.add_css_class("wp-target-btn")
-
-            def on_focus_changed(item: WallpaperItem | None, idx: int, total: int) -> None:
-                if item is None:
-                    caption_lbl.set_label("No wallpapers found")
-                else:
-                    kind_str = "Steam Wallpaper Engine" if item.kind == "wallpaper_engine" else ("Animated GIF" if item.kind == "gif" else "Picture")
-                    caption_lbl.set_label(f"{item.title}  •  {kind_str}  ({idx + 1}/{total})")
-
-            def apply_item(item: WallpaperItem) -> None:
-                from .layer_shell import spawn_detached
-
-                if self.apply_target == "lockscreen":
-                    spawn_detached(["pee-wallpaper-daemon", "set-lockscreen", item.preview or item.source])
-                elif self.apply_target == "greeter":
-                    spawn_detached(["pee-wallpaper-daemon", "set-greeter", item.preview or item.source])
-                else:
-                    spawn_detached(
-                        [
-                            "pee-wallpaper-daemon",
-                            "set",
-                            "--type",
-                            item.kind,
-                            "--source",
-                            item.source,
-                            "--title",
-                            item.title,
-                            "--preview",
-                            item.preview,
-                        ]
-                    )
-                win.close()
-
-            carousel = SlantedCarousel(
-                accent_rgb=_hex_to_rgb_f(accent),
-                on_focus_changed=on_focus_changed,
-                on_apply=apply_item,
-                on_close=win.close,
-            )
-            carousel.set_size_request(-1, 480)
-            outer.append(carousel)
-
-            bottom_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            bottom_box.set_halign(Gtk.Align.CENTER)
-
-            bottom_pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            bottom_pill.set_halign(Gtk.Align.CENTER)
-            bottom_pill.add_css_class("wp-caption-pill")
-            bottom_pill.append(caption_lbl)
-            bottom_pill.append(target_btn)
-            bottom_box.append(bottom_pill)
-
-            hint = Gtk.Label(label="← → / Scroll: Browse   •   Click Center / Enter: Apply   •   /: Search   •   Esc: Close")
-            hint.add_css_class("wp-hint-lbl")
-            bottom_box.append(hint)
-            outer.append(bottom_box)
-
-            targets = [("desktop", "Target: Desktop"), ("lockscreen", "Target: Lockscreen"), ("greeter", "Target: Greeter")]
-            t_idx = [0]
-
-            def cycle_target(_b: Gtk.Button) -> None:
-                t_idx[0] = (t_idx[0] + 1) % len(targets)
-                self.apply_target = targets[t_idx[0]][0]
-                target_btn.set_label(targets[t_idx[0]][1])
-
-            target_btn.connect("clicked", cycle_target)
-
-            def refresh_filter() -> None:
-                filtered = filter_wallpapers(
-                    self.all_items,
-                    query=self.query,
-                    live_filter="live" if self.live_only else "all",
-                    color_bucket=self.color_filter,
-                )
-                carousel.set_items(filtered)
-
-            def set_mode(live_only: bool) -> None:
-                self.live_only = live_only
-                if live_only:
-                    all_btn.remove_css_class("wp-pill-icon-active")
-                    live_btn.add_css_class("wp-pill-icon-active")
-                else:
-                    live_btn.remove_css_class("wp-pill-icon-active")
-                    all_btn.add_css_class("wp-pill-icon-active")
-                refresh_filter()
-
-            all_btn.connect("clicked", lambda *_: set_mode(False))
-            live_btn.connect("clicked", lambda *_: set_mode(not self.live_only))
-
-            def toggle_color(bucket: str) -> None:
-                self.color_filter = "all" if self.color_filter == bucket else bucket
-                for k, b in swatch_btns.items():
-                    if k == self.color_filter:
-                        b.add_css_class("wp-swatch-active")
-                    else:
-                        b.remove_css_class("wp-swatch-active")
-                refresh_filter()
-
-            for bucket, sw in swatch_btns.items():
-                sw.connect("clicked", lambda _b, k=bucket: toggle_color(k))
-
-            def toggle_search() -> None:
-                opening = not search_revealer.get_reveal_child()
-                search_revealer.set_reveal_child(opening)
-                if opening:
-                    search_toggle_btn.add_css_class("wp-pill-icon-active")
-                    search_entry.grab_focus()
-                else:
-                    search_toggle_btn.remove_css_class("wp-pill-icon-active")
-                    search_entry.set_text("")
-                    self.query = ""
-                    refresh_filter()
-
-            search_toggle_btn.connect("clicked", lambda *_: toggle_search())
-            search_entry.connect("search-changed", lambda e: (setattr(self, "query", e.get_text()), refresh_filter()))
-
-            def on_key(_c: Any, keyval: int, _kc: int, _state: Gdk.ModifierType) -> bool:
-                if keyval == Gdk.KEY_Escape:
-                    if search_revealer.get_reveal_child():
-                        toggle_search()
-                        return True
-                    win.close()
-                    return True
-                if search_entry.has_focus():
-                    if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
-                        sel = carousel.get_selected()
-                        if sel:
-                            apply_item(sel)
-                        return True
-                    return False
-                if keyval in (Gdk.KEY_Right, Gdk.KEY_l, Gdk.KEY_L):
-                    carousel.move_selection(1)
-                    return True
-                if keyval in (Gdk.KEY_Left, Gdk.KEY_h, Gdk.KEY_H):
-                    carousel.move_selection(-1)
-                    return True
-                if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
-                    sel = carousel.get_selected()
-                    if sel:
-                        apply_item(sel)
-                    return True
-                if keyval == Gdk.KEY_slash:
-                    toggle_search()
-                    return True
-                return False
-
-            key_ctrl = Gtk.EventControllerKey()
-            key_ctrl.connect("key-pressed", on_key)
-            win.add_controller(key_ctrl)
-
-            def load_async() -> None:
-                def worker() -> None:
-                    scanned = scan_wallpapers(self.settings)
-
-                    def done() -> bool:
-                        self.all_items = scanned
-                        refresh_filter()
-                        return False
-
-                    GLib.idle_add(done)
-
-                threading.Thread(target=worker, daemon=True).start()
-
-            load_async()
-            win.set_child(outer)
-            win.present()
+            open_wallpaper_window(self, Gtk4LayerShell)
 
     return WallpaperSelectorApp().run(None)

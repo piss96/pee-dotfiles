@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from .paths import WALLPAPER_CACHE_FILE
+from .paths import WALLPAPER_CACHE_FILE, WALLPAPER_ITEMS_CACHE_FILE
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".avif", ".bmp"}
 GIF_EXTS = {".gif"}
@@ -72,7 +72,7 @@ def extract_dominant_color(image_path: Path) -> tuple[str, str]:
 
         with Image.open(image_path) as im:
             im = im.convert("RGB").resize((24, 24))
-            pixels = list(im.getdata())
+            pixels = list(im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata())
             # Prefer moderately saturated pixels so accents stand out over dark borders
             weighted_r = weighted_g = weighted_b = total_w = 0.0
             for r, g, b in pixels:
@@ -244,7 +244,57 @@ def scan_wallpapers(settings: dict[str, Any]) -> list[WallpaperItem]:
 
     # Sort live/newest nicely
     items.sort(key=lambda x: (0 if x.kind == "wallpaper_engine" else 1 if x.kind == "gif" else 2, x.title.lower()))
+
+    # Persist fast item list cache for instant frame-0 open in Wallpaper Selector
+    try:
+        WALLPAPER_ITEMS_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "pics_dir": str(pics_dir),
+            "steam_cfg_dir": steam_cfg_dir,
+            "items": [asdict(i) for i in items],
+        }
+        WALLPAPER_ITEMS_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
     return items
+
+
+def load_cached_wallpapers(settings: dict[str, Any]) -> list[WallpaperItem]:
+    """Return cached WallpaperItem list in <1ms if it matches the configured directories."""
+    if not WALLPAPER_ITEMS_CACHE_FILE.is_file():
+        return []
+    try:
+        wp_cfg = settings.get("wallpaper", {})
+        pics_dir = str(Path(wp_cfg.get("pictures_dir", "~/Pictures/Wallpapers")).expanduser())
+        steam_cfg_dir = str(wp_cfg.get("steam_workshop_dir", ""))
+        data = json.loads(WALLPAPER_ITEMS_CACHE_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return []
+        if data.get("pics_dir") != pics_dir or data.get("steam_cfg_dir") != steam_cfg_dir:
+            return []
+        raw_items = data.get("items")
+        if not isinstance(raw_items, list):
+            return []
+        out: list[WallpaperItem] = []
+        for d in raw_items:
+            if not isinstance(d, dict):
+                continue
+            out.append(
+                WallpaperItem(
+                    id=str(d.get("id", "")),
+                    title=str(d.get("title", "")),
+                    kind=str(d.get("kind", "picture")),
+                    is_live=bool(d.get("is_live", False)),
+                    source=str(d.get("source", "")),
+                    preview=str(d.get("preview", "")),
+                    color_bucket=str(d.get("color_bucket", "neutral")),
+                    dominant_hex=str(d.get("dominant_hex", "#1e1e2e")),
+                    mtime=float(d.get("mtime", 0.0)),
+                )
+            )
+        return out
+    except Exception:
+        return []
 
 
 def filter_wallpapers(

@@ -10,6 +10,8 @@ from typing import Any
 from ..paths import HYPR_CONF_D, MATUGEN_COLORS_FILE, WAYBAR_DIR
 
 _DISPLAY_PROVIDERS: dict[int, Any] = {}
+_DISPLAY_ACCENTS: dict[int, str] = {}
+_ICON_CACHE: dict[tuple[int, str, str], str] = {}
 _HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -1573,14 +1575,18 @@ def apply_css(display: object, accent_hex: str | None = None) -> None:
     if accent_hex is None:
         accent_hex = resolve_theme_accent()
 
+    norm_accent = str(accent_hex or "#89b4fa").strip().lower()
     key = id(display)
     provider = _DISPLAY_PROVIDERS.get(key)
+    if provider is not None and _DISPLAY_ACCENTS.get(key) == norm_accent:
+        return
     if provider is None:
         provider = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         _DISPLAY_PROVIDERS[key] = provider
 
-    load_css(provider, build_css(accent_hex))
+    load_css(provider, build_css(norm_accent))
+    _DISPLAY_ACCENTS[key] = norm_accent
 
 
 _ICON_FALLBACKS: dict[str, tuple[str, ...]] = {
@@ -1604,6 +1610,11 @@ _ICON_FALLBACKS: dict[str, tuple[str, ...]] = {
 def resolve_icon_name(display: object | None, icon_name: str, fallback: str = "application-x-executable-symbolic") -> str:
     """Resolve an icon name against the active GTK4 IconTheme so broken missing-image triangles never appear."""
     name = (icon_name or "").strip()
+    cache_key = (id(display) if display is not None else 0, name, fallback)
+    cached = _ICON_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
     candidates: list[str] = []
     if name:
         candidates.append(name)
@@ -1620,6 +1631,7 @@ def resolve_icon_name(display: object | None, icon_name: str, fallback: str = "a
     if display is None:
         return candidates[0]
 
+    resolved = candidates[0]
     try:
         import gi  # type: ignore
 
@@ -1629,9 +1641,13 @@ def resolve_icon_name(display: object | None, icon_name: str, fallback: str = "a
         theme = Gtk.IconTheme.get_for_display(display)
         for cand in candidates:
             if theme.has_icon(cand):
-                return cand
+                resolved = cand
+                break
     except Exception:
         pass
 
-    return candidates[0]
+    if len(_ICON_CACHE) > 512:
+        _ICON_CACHE.clear()
+    _ICON_CACHE[cache_key] = resolved
+    return resolved
 

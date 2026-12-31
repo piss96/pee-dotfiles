@@ -1,0 +1,405 @@
+#!/usr/bin/env python3
+"""Pre-warmed shared GTK4 + Libadwaita + Layer-Shell daemon for instant UI opening.
+
+Keeps one lightweight GTK4/Adw runtime resident (~65-75 MB RSS, automatically disabled
+when `home.low_ram_mode` is enabled) and listens on `$XDG_RUNTIME_DIR/pee-dotfiles/ui-daemon.sock`
+with 0% idle CPU via `GLib.io_add_watch`.
+
+Commands (newline-terminated over UNIX socket):
+  - `launcher` / `launcher:<tab>`  Toggle Spotlight Launcher (Super + D)
+  - `wallpaper`                    Toggle Wallpaper Selector (Super + W)
+  - `settings` / `settings:<page>` Open or focus Settings window (Super + H)
+  - `ping`                         Health check
+  - `quit`                         Clean shutdown
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import socket
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+# Fast early LD_PRELOAD bootstrap BEFORE importing any pee.* or gi modules
+_LS_CANDIDATES = (
+    "/usr/lib/libgtk4-layer-shell.so.0",
+    "/usr/lib/libgtk4-layer-shell.so",
+    "/usr/lib64/libgtk4-layer-shell.so.0",
+    "/usr/lib64/libgtk4-layer-shell.so",
+    "/usr/local/lib/libgtk4-layer-shell.so.0",
+    "/usr/local/lib/libgtk4-layer-shell.so",
+)
+
+if (
+    os.environ.get("WAYLAND_DISPLAY")
+    and os.environ.get("PEE_LS_PRELOADED") != "1"
+    and "libgtk4-layer-shell" not in os.environ.get("LD_PRELOAD", "")
+):
+    for _lib in _LS_CANDIDATES:
+        if os.path.exists(_lib):
+            _env = os.environ.copy()
+            _existing = _env.get("LD_PRELOAD", "")
+            _env["LD_PRELOAD"] = f"{_lib}:{_existing}" if _existing else _lib
+            _env["PEE_LS_PRELOADED"] = "1"
+            try:
+                os.execvpe(sys.executable, [sys.executable, *sys.argv], _env)
+            except OSError:
+                pass
+            break
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+from pee.paths import RUNTIME_DIR, UI_DAEMON_PID_FILE, UI_DAEMON_SOCK_FILE
+from pee.settings import load_settings
+from pee.ui.layer_shell import load_layer_shell, send_ui_daemon_cmd
+
+
+def _stop_existing_daemon() -> None:
+    """Gracefully replace any previously running pee-ui-daemon instance."""
+    old_pid: int | None = None
+    if UI_DAEMON_PID_FILE.exists():
+        try:
+            old_pid = int(UI_DAEMON_PID_FILE.read_text(encoding="utf-8").strip())
+        except (ValueError, OSError):
+            old_pid = None
+
+    if old_pid == os.getpid():
+        old_pid = None
+
+    if UI_DAEMON_SOCK_FILE.exists():
+        send_ui_daemon_cmd("quit", sock_path=UI_DAEMON_SOCK_FILE, timeout=0.3)
+
+    if old_pid is not None:
+        deadline = time.monotonic() + 0.6
+        while time.monotonic() < deadline:
+            try:
+                os.kill(old_pid, 0)
+            except ProcessLookupError:
+                break
+            except OSError:
+                break
+            time.sleep(0.04)
+        try:
+            os.kill(old_pid, signal.SIGTERM)
+        except OSError:
+            pass
+        time.sleep(0.05)
+
+
+def main() -> int:
+    force = "--force" in sys.argv[1:]
+    settings = load_settings()
+    if not force and bool(settings.get("home", {}).get("low_ram_mode", False)):
+        # Honor Low-RAM mode: stay completely unloaded (0 MB idle RAM)
+        if UI_DAEMON_SOCK_FILE.exists():
+            send_ui_daemon_cmd("quit", sock_path=UI_DAEMON_SOCK_FILE, timeout=0.25)
+        return 0
+
+    _stop_existing_daemon()
+
+    # Load gtk4-layer-shell and immediately strip LD_PRELOAD from os.environ
+    # so no child process spawned from Launcher/Settings/Wallpaper Selector inherits it.
+    Gtk4LayerShell = load_layer_shell()
+
+    import gi  # type: ignore
+
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, Gdk, Gio, GLib  # type: ignore
+
+    from pee.ui.launcher_app import open_launcher_window, scan_applications
+    from pee.ui.settings_app import open_settings_window
+    from pee.ui.theme import apply_css, resolve_theme_accent
+    from pee.ui.wallpaper_selector import load_wallpaper_thumbnail_surface, open_wallpaper_window
+    from pee.wallpaper import scan_wallpapers
+
+    class PeeUIDaemon(Adw.Application):
+        def __init__(self) -> None:
+            super().__init__(
+                application_id="dev.piss96.pee.UIDaemon",
+                flags=Gio.ApplicationFlags.NON_UNIQUE,
+            )
+            self._ls = Gtk4LayerShell
+            self._sock: socket.socket | None = None
+            self._watch_id: int | None = None
+            self._launcher_win: Any | None = None
+            self._wallpaper_win: Any | None = None
+            self._settings_win: Any | None = None
+            self._apps_cache: list[Any] | None = None
+            self._wp_shared: dict[str, Any] = {"items": [], "surface_cache": {}}
+            self._stopping = False
+
+        def do_startup(self) -> None:
+            Adw.Application.do_startup(self)
+            self.hold()
+            self._start_socket()
+
+            # Pre-apply theme CSS once the display is ready so first window open skips CSS parse
+            display = Gdk.Display.get_default()
+            if display is not None:
+                try:
+                    apply_css(display, resolve_theme_accent(load_settings()))
+                except Exception:
+                    pass
+
+            # Clean shutdown on SIGTERM / SIGINT
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                try:
+                    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self._on_unix_signal)
+                except Exception:
+                    pass
+
+            # Warm app list, wallpaper index, and initial carousel thumbnails quietly in background
+            GLib.timeout_add(300, self._schedule_warmup)
+
+        def do_activate(self) -> None:
+            # Daemon stays resident in background without opening a window on startup
+            pass
+
+        def _on_unix_signal(self) -> bool:
+            self._shutdown()
+            return False
+
+        def _start_socket(self) -> None:
+            RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+            UI_DAEMON_SOCK_FILE.unlink(missing_ok=True)
+
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(str(UI_DAEMON_SOCK_FILE))
+            try:
+                os.chmod(UI_DAEMON_SOCK_FILE, 0o600)
+            except OSError:
+                pass
+            srv.listen(8)
+            srv.setblocking(False)
+            self._sock = srv
+            UI_DAEMON_PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+            self._watch_id = GLib.io_add_watch(
+                srv.fileno(),
+                GLib.PRIORITY_DEFAULT,
+                GLib.IOCondition.IN,
+                self._on_socket_ready,
+            )
+
+        def _cleanup_runtime(self) -> None:
+            if self._watch_id is not None:
+                try:
+                    GLib.source_remove(self._watch_id)
+                except Exception:
+                    pass
+                self._watch_id = None
+            if self._sock is not None:
+                try:
+                    self._sock.close()
+                except OSError:
+                    pass
+                self._sock = None
+            UI_DAEMON_SOCK_FILE.unlink(missing_ok=True)
+            try:
+                if UI_DAEMON_PID_FILE.exists() and UI_DAEMON_PID_FILE.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                    UI_DAEMON_PID_FILE.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        def _shutdown(self) -> bool:
+            if self._stopping:
+                return False
+            self._stopping = True
+            for win in (self._launcher_win, self._wallpaper_win, self._settings_win):
+                if win is not None:
+                    try:
+                        win.close()
+                    except Exception:
+                        pass
+            self._cleanup_runtime()
+            self.release()
+            self.quit()
+            return False
+
+        def _set_apps_cache(self, apps: list[Any]) -> None:
+            self._apps_cache = apps
+
+        def _schedule_warmup(self) -> bool:
+            if self._stopping:
+                return False
+
+            def worker() -> None:
+                try:
+                    apps = scan_applications()
+                    def _publish_apps() -> bool:
+                        if self._stopping:
+                            return False
+                        self._apps_cache = apps
+                        display = Gdk.Display.get_default()
+                        if display is not None:
+                            try:
+                                from pee.ui.theme import resolve_icon_name
+
+                                for entry in apps[:35]:
+                                    if entry.icon and not entry.icon.startswith("/"):
+                                        resolve_icon_name(display, entry.icon)
+                            except Exception:
+                                pass
+                        return False
+
+                    GLib.idle_add(_publish_apps)
+                except Exception:
+                    pass
+                try:
+                    st = load_settings()
+                    items = scan_wallpapers(st)
+                    # Pre-build disk PNG cache + decode first 5 Cairo surfaces off-thread
+                    warmed: list[tuple[str, Any]] = []
+                    for it in items[:5]:
+                        key = it.preview or it.source
+                        if key:
+                            surf = load_wallpaper_thumbnail_surface(key)
+                            if surf is not None:
+                                warmed.append((key, surf))
+
+                    def _publish_wp() -> bool:
+                        if self._stopping:
+                            return False
+                        self._wp_shared["items"] = items
+                        surf_cache = self._wp_shared.setdefault("surface_cache", {})
+                        for k, s in warmed:
+                            if k not in surf_cache and len(surf_cache) < 48:
+                                surf_cache[k] = s
+                        return False
+
+                    GLib.idle_add(_publish_wp)
+                except Exception:
+                    pass
+
+            threading.Thread(target=worker, daemon=True).start()
+            return False
+
+        def _on_socket_ready(self, _fd: int, _cond: Any) -> bool:
+            if self._sock is None or self._stopping:
+                self._watch_id = None
+                return False
+            while True:
+                try:
+                    conn, _ = self._sock.accept()
+                except BlockingIOError:
+                    break
+                except OSError:
+                    break
+                try:
+                    conn.settimeout(0.2)
+                    raw = conn.recv(256)
+                    cmd = raw.decode("utf-8", errors="ignore").strip()
+                    if cmd == "quit":
+                        try:
+                            conn.sendall(b"OK\n")
+                        except OSError:
+                            pass
+                        conn.close()
+                        self._watch_id = None
+                        GLib.idle_add(self._shutdown)
+                        return False
+                    ok = self._handle_command(cmd)
+                    try:
+                        conn.sendall(b"OK\n" if ok else b"ERR\n")
+                    except OSError:
+                        pass
+                except Exception:
+                    try:
+                        conn.sendall(b"ERR\n")
+                    except OSError:
+                        pass
+                finally:
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+            return True
+
+        def _track_window(self, attr: str, win: Any) -> None:
+            setattr(self, attr, win)
+
+            def _clear(*_args: Any) -> None:
+                if getattr(self, attr, None) is win:
+                    setattr(self, attr, None)
+                if (
+                    not self._stopping
+                    and self._launcher_win is None
+                    and self._wallpaper_win is None
+                    and self._settings_win is None
+                    and not force
+                    and bool(load_settings().get("home", {}).get("low_ram_mode", False))
+                ):
+                    GLib.idle_add(self._shutdown)
+
+            win.connect("destroy", _clear)
+
+        def _handle_command(self, cmd: str) -> bool:
+            if not cmd or cmd == "ping":
+                return True
+
+            verb, _, arg = cmd.partition(":")
+            verb = verb.strip().lower()
+            arg = arg.strip()
+
+            if verb == "launcher":
+                if self._launcher_win is not None:
+                    self._launcher_win.close()
+                    self._launcher_win = None
+                    return True
+                if self._wallpaper_win is not None:
+                    self._wallpaper_win.close()
+                    self._wallpaper_win = None
+                tab = arg if arg in ("applications", "history", "clipboard") else None
+                win = open_launcher_window(
+                    self,
+                    self._ls,
+                    initial_tab=tab,
+                    preloaded_apps=self._apps_cache,
+                    on_apps_refreshed=self._set_apps_cache,
+                )
+                self._track_window("_launcher_win", win)
+                return True
+
+            if verb == "wallpaper":
+                if self._wallpaper_win is not None:
+                    self._wallpaper_win.close()
+                    self._wallpaper_win = None
+                    return True
+                if self._launcher_win is not None:
+                    self._launcher_win.close()
+                    self._launcher_win = None
+                win = open_wallpaper_window(
+                    self,
+                    self._ls,
+                    shared_state=self._wp_shared,
+                )
+                self._track_window("_wallpaper_win", win)
+                return True
+
+            if verb == "settings":
+                if self._settings_win is not None:
+                    if arg:
+                        nav = getattr(self._settings_win, "_navigate_to", None)
+                        if callable(nav):
+                            nav(arg)
+                    self._settings_win.present()
+                    return True
+                win = open_settings_window(self, initial_page=arg or "home")
+                self._track_window("_settings_win", win)
+                return True
+
+            return False
+
+    daemon = PeeUIDaemon()
+    try:
+        return daemon.run(None)
+    finally:
+        daemon._cleanup_runtime()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

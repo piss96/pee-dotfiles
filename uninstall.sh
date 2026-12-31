@@ -5,7 +5,7 @@
 set -euo pipefail
 
 echo "[pee-dotfiles] Stopping background helpers and disabling systemd user timers..."
-for proc in pee-dock pee-wallpaper-watcher pee-syswatcher pee-waybar-autohide; do
+for proc in pee-dock pee-wallpaper-watcher pee-syswatcher pee-waybar-autohide pee-ui-daemon; do
     pkill -f "$proc" 2>/dev/null || true
 done
 
