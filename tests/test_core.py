@@ -1546,5 +1546,31 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
                                 pass
 
 
+    def test_launcher_and_overlay_capture_key_handling(self) -> None:
+        # GTK4 Gtk.SearchEntry swallows Escape (stop-search) and Return (activate) in bubble phase.
+        # Ensure Launcher & overlays intercept keys in CAPTURE phase and filter synchronously on 'changed'.
+        ln_src = (REPO_ROOT / "lib" / "pee" / "ui" / "launcher_app.py").read_text(encoding="utf-8")
+        self.assertIn("Gtk.PropagationPhase.CAPTURE", ln_src)
+        self.assertIn('search.connect("changed"', ln_src)
+        self.assertIn('search.connect("stop-search"', ln_src)
+        self.assertIn('search.connect("activate"', ln_src)
+        self.assertIn("def _activate_selected(", ln_src)
+        self.assertIn("def _close_launcher(", ln_src)
+        self.assertIn("Gdk.KEY_ISO_Enter", ln_src)
+
+        wp_src = (REPO_ROOT / "lib" / "pee" / "ui" / "wallpaper_selector.py").read_text(encoding="utf-8")
+        self.assertIn("Gtk.PropagationPhase.CAPTURE", wp_src)
+        self.assertIn('search_entry.connect("stop-search"', wp_src)
+        self.assertIn('search_entry.connect("activate"', wp_src)
+        self.assertIn("is_ancestor(search_entry)", wp_src)
+
+        bp_src = (REPO_ROOT / "lib" / "pee" / "ui" / "bar_popups.py").read_text(encoding="utf-8")
+        self.assertIn("Gtk.PropagationPhase.CAPTURE", bp_src)
+
+        st_src = (REPO_ROOT / "lib" / "pee" / "ui" / "settings_app.py").read_text(encoding="utf-8")
+        self.assertIn("Gtk.PropagationPhase.CAPTURE", st_src)
+        self.assertIn('search_entry.connect("stop-search"', st_src)
+
+
 if __name__ == "__main__":
     unittest.main()

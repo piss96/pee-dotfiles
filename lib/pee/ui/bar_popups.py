@@ -853,6 +853,7 @@ def launch_bar_popup(panel: str) -> int:
             backdrop.add_controller(click_ctrl)
 
             key_ctrl = Gtk.EventControllerKey()
+            key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
             key_ctrl.connect("key-pressed", lambda _c, kv, _kc, _st: (close_popup(), True)[1] if kv == Gdk.KEY_Escape else False)
             win.add_controller(key_ctrl)
             win.connect("close-request", lambda *_: (self._cleanup(), False)[1])

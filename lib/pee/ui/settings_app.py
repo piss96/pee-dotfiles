@@ -384,8 +384,10 @@ def open_settings_window(app: Adw.Application, initial_page: str = "home") -> Ad
 
     search_toggle.connect("toggled", on_search_toggled)
     search_entry.connect("search-changed", lambda *_: apply_sidebar_filter())
+    search_entry.connect("stop-search", lambda *_: search_toggle.set_active(False))
 
     key_ctrl = Gtk.EventControllerKey()
+    key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
 
     def on_key(_c: Any, keyval: int, _kc: int, state: Gdk.ModifierType) -> bool:
         if (state & Gdk.ModifierType.CONTROL_MASK) and keyval in (Gdk.KEY_s, Gdk.KEY_S):

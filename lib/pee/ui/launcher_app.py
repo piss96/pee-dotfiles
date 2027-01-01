@@ -660,7 +660,18 @@ def open_launcher_window(
     else:
         win.set_child(card_revealer)
 
-    GLib.idle_add(lambda: (not state["closed"] and (card_revealer.set_reveal_child(True), search.grab_focus()), False)[1])
+    def _focus_search() -> bool:
+        if state["closed"] or win.in_destruction():
+            return False
+        card_revealer.set_reveal_child(True)
+        search.grab_focus()
+        return False
+
+    GLib.idle_add(_focus_search)
+    card_revealer.connect(
+        "notify::child-revealed",
+        lambda r, *_: search.grab_focus() if (r.get_child_revealed() and not state["closed"]) else None,
+    )
 
     visible_entries: list[LauncherEntry] = []
 
@@ -675,9 +686,16 @@ def open_launcher_window(
             else:
                 lbl.set_label(f"{tab_titles[tid]} ({len(data.get(tid, []))})")
 
-    def activate_entry(entry: LauncherEntry) -> None:
-        if not entry.payload:
+    def _close_launcher() -> None:
+        if state["closed"]:
             return
+        state["closed"] = True
+        win.close()
+
+    def activate_entry(entry: LauncherEntry) -> None:
+        if state["closed"] or not entry.payload:
+            return
+        state["closed"] = True
         if entry.kind == "calc":
             if shutil.which("wl-copy"):
                 subprocess.run(
@@ -713,6 +731,38 @@ def open_launcher_window(
                     subprocess.run(["wl-copy"], input=dec.stdout, env=env, check=False)
         win.close()
 
+    def _activate_selected() -> bool:
+        if search.get_text().strip() != state.get("last_query", ""):
+            render_list()
+        sel = listbox.get_selected_row()
+        if sel is not None and hasattr(sel, "_entry"):
+            activate_entry(getattr(sel, "_entry"))
+            return True
+        first = listbox.get_row_at_index(0)
+        if first is not None and hasattr(first, "_entry"):
+            activate_entry(getattr(first, "_entry"))
+            return True
+        return False
+
+    def _scroll_row_into_view(row: Gtk.ListBoxRow) -> None:
+        try:
+            ok, bounds = row.compute_bounds(listbox)
+            if not ok:
+                return
+            vadj = scroll.get_vadjustment()
+            if vadj is None:
+                return
+            top = bounds.origin.y
+            bottom = top + bounds.size.height
+            cur = vadj.get_value()
+            page = vadj.get_page_size()
+            if top < cur:
+                vadj.set_value(top)
+            elif bottom > cur + page:
+                vadj.set_value(bottom - page)
+        except Exception:
+            pass
+
     def delete_clip_entry(entry: LauncherEntry) -> None:
         if shutil.which("cliphist") and entry.payload:
             subprocess.run(["cliphist", "delete"], input=entry.payload.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -730,6 +780,7 @@ def open_launcher_window(
         visible_entries.clear()
 
         raw_q = search.get_text().strip()
+        state["last_query"] = raw_q
         q = raw_q.lower()
 
         if raw_q.startswith(">") and len(raw_q) > 1:
@@ -887,12 +938,14 @@ def open_launcher_window(
         hb.set_focusable(False)
         hb.connect("toggled", lambda b, k=tag: switch_hf(k) if (b.get_active() and not in_hf_toggle[0]) else None)
 
-    search.connect("search-changed", lambda *_: render_list())
+    search.connect("changed", lambda *_: render_list())
+    search.connect("stop-search", lambda *_: _close_launcher())
+    search.connect("activate", lambda *_: _activate_selected())
     listbox.connect("row-activated", lambda _lb, row: activate_entry(getattr(row, "_entry")) if hasattr(row, "_entry") else None)
 
     def on_key(_c: Any, keyval: int, _kc: int, key_state: Gdk.ModifierType) -> bool:
         if keyval == Gdk.KEY_Escape:
-            win.close()
+            _close_launcher()
             return True
         if key_state & Gdk.ModifierType.CONTROL_MASK:
             ids = [t[0] for t in enabled_tabs]
@@ -905,22 +958,21 @@ def open_launcher_window(
             if keyval == Gdk.KEY_3 and len(ids) >= 3:
                 switch_tab(ids[2])
                 return True
-        if keyval == Gdk.KEY_Tab:
+        if keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
             ids = [t[0] for t in enabled_tabs]
-            nxt = ids[(ids.index(state["active_tab"]) + 1) % len(ids)]
+            step = -1 if (keyval == Gdk.KEY_ISO_Left_Tab or (key_state & Gdk.ModifierType.SHIFT_MASK)) else 1
+            nxt = ids[(ids.index(state["active_tab"]) + step) % len(ids)]
             switch_tab(nxt)
             return True
-        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
-            sel = listbox.get_selected_row()
-            if sel is not None and hasattr(sel, "_entry"):
-                activate_entry(getattr(sel, "_entry"))
-                return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
+            return _activate_selected()
         if keyval == Gdk.KEY_Down:
             sel = listbox.get_selected_row()
             idx = (sel.get_index() + 1) if sel else 0
             nxt_row = listbox.get_row_at_index(idx)
             if nxt_row and hasattr(nxt_row, "_entry"):
                 listbox.select_row(nxt_row)
+                _scroll_row_into_view(nxt_row)
             return True
         if keyval == Gdk.KEY_Up:
             sel = listbox.get_selected_row()
@@ -928,10 +980,13 @@ def open_launcher_window(
                 prev_row = listbox.get_row_at_index(sel.get_index() - 1)
                 if prev_row and hasattr(prev_row, "_entry"):
                     listbox.select_row(prev_row)
+                    _scroll_row_into_view(prev_row)
             return True
         return False
 
+    # CAPTURE phase ensures Esc/Enter/Tab/Up/Down run BEFORE Gtk.SearchEntry swallows them!
     key_ctrl = Gtk.EventControllerKey()
+    key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
     key_ctrl.connect("key-pressed", on_key)
     win.add_controller(key_ctrl)
 

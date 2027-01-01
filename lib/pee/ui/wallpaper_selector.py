@@ -674,6 +674,9 @@ def open_wallpaper_window(
             caption_lbl.set_label(f"{item.title}  •  {kind_str}  ({idx + 1}/{total})")
 
     def apply_item(item: WallpaperItem) -> None:
+        if closed[0]:
+            return
+        closed[0] = True
         if state["apply_target"] == "lockscreen":
             spawn_detached(["pee-wallpaper-daemon", "set-lockscreen", item.preview or item.source])
         elif state["apply_target"] == "greeter":
@@ -784,6 +787,12 @@ def open_wallpaper_window(
 
     search_toggle_btn.connect("clicked", lambda *_: toggle_search())
     search_entry.connect("search-changed", lambda e: (state.__setitem__("query", e.get_text()), refresh_filter()))
+    search_entry.connect("stop-search", lambda *_: toggle_search() if search_revealer.get_reveal_child() else win.close())
+    search_entry.connect("activate", lambda *_: (sel := carousel.get_selected()) and apply_item(sel))
+
+    def _search_focused() -> bool:
+        fw = win.get_focus()
+        return fw is not None and (fw is search_entry or fw.is_ancestor(search_entry))
 
     def on_key(_c: Any, keyval: int, _kc: int, _key_state: Gdk.ModifierType) -> bool:
         if keyval == Gdk.KEY_Escape:
@@ -792,8 +801,8 @@ def open_wallpaper_window(
                 return True
             win.close()
             return True
-        if search_entry.has_focus():
-            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+        if _search_focused():
+            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
                 sel = carousel.get_selected()
                 if sel:
                     apply_item(sel)
@@ -805,7 +814,7 @@ def open_wallpaper_window(
         if keyval in (Gdk.KEY_Left, Gdk.KEY_h, Gdk.KEY_H):
             carousel.move_selection(-1)
             return True
-        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter, Gdk.KEY_space):
             sel = carousel.get_selected()
             if sel:
                 apply_item(sel)
@@ -816,6 +825,7 @@ def open_wallpaper_window(
         return False
 
     key_ctrl = Gtk.EventControllerKey()
+    key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
     key_ctrl.connect("key-pressed", on_key)
     win.add_controller(key_ctrl)
 
