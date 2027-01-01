@@ -60,7 +60,7 @@ def build_waybar_page(
             except Exception:
                 pass
             live_timer[0] = None
-        live_timer[0] = GLib.timeout_add(320, _flush_live_refresh)
+        live_timer[0] = GLib.timeout_add(250, _flush_live_refresh)
 
     def _on_window_close(*_a: Any) -> bool:
         if live_timer[0] is not None:

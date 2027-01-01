@@ -40,7 +40,7 @@ WB_CSS="$HOME/.config/waybar/style.css"
 # Prevent duplicate concurrent startup watchers; --restart waits briefly so rapid setting edits never drop
 LOCK_DIR="${XDG_RUNTIME_DIR:-/tmp}/pee-dotfiles"
 mkdir -p "$LOCK_DIR" 2>/dev/null || true
-LOCK_FILE="$LOCK_DIR/waybar-start.lock"
+LOCK_FILE="$LOCK_DIR/waybar-restart.lock"
 exec 9>"$LOCK_FILE"
 if [ "$RESTART" -eq 1 ]; then
     if ! flock -w 4 9; then
@@ -54,7 +54,7 @@ fi
 
 if [ "$RESTART" -eq 1 ]; then
     if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet waybar.service 2>/dev/null; then
-        systemctl --user stop waybar.service >/dev/null 2>&1 || true
+        systemctl --user stop waybar.service >/dev/null 2>&1 9>&- || true
     fi
     pkill -x waybar >/dev/null 2>&1 || true
     for _ in $(seq 1 16); do
@@ -70,12 +70,13 @@ if [ "$RESTART" -eq 1 ]; then
         done
     fi
 elif pgrep -x waybar >/dev/null 2>&1; then
+    flock -u 9 2>/dev/null || true
     exit 0
 fi
 
 # Ensure generated Waybar config & CSS exist before launch
 if [ ! -f "$WB_CFG" ] || [ ! -f "$WB_CSS" ]; then
-    pee-apply --no-reload >/dev/null 2>&1 || true
+    pee-apply --no-reload >/dev/null 2>&1 9>&- || true
 fi
 
 # On boot (non-restart), wait up to 6s for Hyprland monitor output & Wayland display to settle
@@ -93,6 +94,7 @@ if [ "$RESTART" -eq 0 ] || [ -z "${WAYLAND_DISPLAY:-}" ]; then
 fi
 
 # Launch Waybar explicitly with our generated config.jsonc & style.css (with retry on early boot race)
+# CRITICAL: close FD 9 (9>&-) so the long-lived waybar process NEVER inherits the flock!
 verify_delay="1.4"
 if [ "$RESTART" -eq 1 ]; then
     verify_delay="0.25"
@@ -101,13 +103,15 @@ for attempt in 1 2 3 4; do
     if pgrep -x waybar >/dev/null 2>&1; then
         break
     fi
-    nohup waybar -c "$WB_CFG" -s "$WB_CSS" >/tmp/pee-waybar.log 2>&1 </dev/null &
+    nohup waybar -c "$WB_CFG" -s "$WB_CSS" >/tmp/pee-waybar.log 2>&1 </dev/null 9>&- &
     wb_pid=$!
     sleep "$verify_delay"
     if kill -0 "$wb_pid" 2>/dev/null && pgrep -x waybar >/dev/null 2>&1; then
+        flock -u 9 2>/dev/null || true
         exit 0
     fi
     sleep 0.3
 done
 
+flock -u 9 2>/dev/null || true
 exit 0

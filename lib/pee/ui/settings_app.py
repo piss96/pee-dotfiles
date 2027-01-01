@@ -9,7 +9,7 @@ import gi  # type: ignore
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, Gtk  # type: ignore
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # type: ignore
 
 from .. import __version__
 from ..settings import load_settings, save_settings
@@ -92,8 +92,11 @@ def open_settings_window(app: Adw.Application, initial_page: str = "home") -> Ad
         apply_css(win.get_display(), hex_val)
 
     # Live-sync Settings accent automatically whenever Matugen updates colors on wallpaper change
+    matugen_timer: list[int] = [0]
+
     def _poll_matugen_accent() -> bool:
-        if not win.get_visible():
+        if win.in_destruction() or not win.get_visible():
+            matugen_timer[0] = 0
             return False
         if settings.get("home", {}).get("auto_theme_matugen", True):
             fresh = resolve_theme_accent(settings)
@@ -101,13 +104,36 @@ def open_settings_window(app: Adw.Application, initial_page: str = "home") -> Ad
                 preview_accent(fresh)
         return True
 
-    matugen_timer_id = GLib.timeout_add(1500, _poll_matugen_accent)
-    win.connect("close-request", lambda *_: (GLib.source_remove(matugen_timer_id) if matugen_timer_id else None, False)[1])
+    matugen_timer[0] = GLib.timeout_add(1500, _poll_matugen_accent)
+
+    apply_watchdog: list[int] = [0]
+
+    def _clear_watchdog() -> None:
+        wid = apply_watchdog[0]
+        if wid:
+            apply_watchdog[0] = 0
+            try:
+                GLib.source_remove(wid)
+            except Exception:
+                pass
+
+    def _stop_timers(*_a: Any) -> bool:
+        tid = matugen_timer[0]
+        if tid:
+            matugen_timer[0] = 0
+            try:
+                GLib.source_remove(tid)
+            except Exception:
+                pass
+        _clear_watchdog()
+        return False
+
+    win.connect("close-request", _stop_timers)
 
     toast_overlay = Adw.ToastOverlay()
 
     def notify_toast(msg: str) -> None:
-        toast_overlay.add_toast(Adw.Toast(title=msg, timeout=3))
+        toast_overlay.add_toast(Adw.Toast(title=GLib.markup_escape_text(msg), timeout=3))
 
     # Calm top-right Apply button: subtle when clean, highlights in accent when changes are pending
     apply_btn = Gtk.Button(label="Apply", tooltip_text="Save & apply changes live (Ctrl+S)")
@@ -132,8 +158,32 @@ def open_settings_window(app: Adw.Application, initial_page: str = "home") -> Ad
 
     applying = [False]
     rerun_apply = [False]
-    win_closed = [False]
-    win.connect("close-request", lambda *_: (win_closed.__setitem__(0, True), False)[1])
+    apply_gen = [0]
+
+    def _finish_apply(gen: int, timed_out: bool = False) -> bool:
+        if not applying[0] or gen != apply_gen[0]:
+            return False
+        if timed_out:
+            apply_watchdog[0] = 0
+        else:
+            _clear_watchdog()
+        applying[0] = False
+        if win.in_destruction():
+            return False
+        apply_btn.set_sensitive(True)
+        if rerun_apply[0] and not timed_out:
+            rerun_apply[0] = False
+            do_apply()
+            return False
+        rerun_apply[0] = False
+        preview_accent(resolve_theme_accent(settings))
+        dirty[0] = False
+        status_lbl.set_visible(False)
+        apply_btn.remove_css_class("suggested-action")
+        apply_btn.add_css_class("pee-apply-idle")
+        apply_btn.set_label("Apply")
+        notify_toast("Settings saved (reloading in background)" if timed_out else "Changes saved & applied")
+        return False
 
     def do_apply() -> None:
         import copy
@@ -146,35 +196,23 @@ def open_settings_window(app: Adw.Application, initial_page: str = "home") -> Ad
             rerun_apply[0] = True
             return
         applying[0] = True
+        apply_gen[0] += 1
+        my_gen = apply_gen[0]
         apply_btn.set_sensitive(False)
         apply_btn.set_label("Applying...")
         snap = copy.deepcopy(settings)
+
+        # Hard safety watchdog so the button can NEVER stay stuck on "Applying..."
+        _clear_watchdog()
+        apply_watchdog[0] = GLib.timeout_add_seconds(10, lambda g=my_gen: _finish_apply(g, timed_out=True))
 
         def worker() -> None:
             try:
                 apply_all(snap, reload_services=True)
             except Exception:
                 pass
-
-            def finish() -> bool:
-                applying[0] = False
-                if win_closed[0]:
-                    return False
-                apply_btn.set_sensitive(True)
-                if rerun_apply[0]:
-                    rerun_apply[0] = False
-                    do_apply()
-                    return False
-                preview_accent(resolve_theme_accent(settings))
-                dirty[0] = False
-                status_lbl.set_visible(False)
-                apply_btn.remove_css_class("suggested-action")
-                apply_btn.add_css_class("pee-apply-idle")
-                apply_btn.set_label("Apply")
-                notify_toast("Changes saved & applied")
-                return False
-
-            GLib.idle_add(finish)
+            finally:
+                GLib.idle_add(lambda g=my_gen: _finish_apply(g, timed_out=False))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -380,6 +418,7 @@ def open_settings_window(app: Adw.Application, initial_page: str = "home") -> Ad
     # ── Content Stack ─────────────────────────────────────────────────────
     content_toolbar = Adw.ToolbarView()
     content_hdr = Adw.HeaderBar()
+    content_hdr.set_show_end_title_buttons(True)
     page_title = Gtk.Label(label="Home")
     page_title.add_css_class("title-3")
     content_hdr.set_title_widget(page_title)
@@ -458,6 +497,7 @@ def open_settings_window(app: Adw.Application, initial_page: str = "home") -> Ad
     toast_overlay.set_child(split)
     win.set_content(toast_overlay)
     win._navigate_to = navigate_to  # type: ignore[attr-defined]
+    win._apply_btn = apply_btn  # type: ignore[attr-defined]
     if initial == "about":
         win.set_focus(about_btn)
     win.present()
@@ -466,12 +506,37 @@ def open_settings_window(app: Adw.Application, initial_page: str = "home") -> Ad
 
 class PeeSettingsApp(Adw.Application):
     def __init__(self, initial_page: str = "home") -> None:
-        super().__init__(application_id="dev.piss96.pee.Settings")
+        super().__init__(
+            application_id="dev.piss96.pee.Settings",
+            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+        )
         self.initial_page = initial_page
+
+    def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
+        args = list(command_line.get_arguments())[1:]
+        page = self.initial_page or "home"
+        i = 0
+        while i < len(args):
+            arg = args[i]
+            if arg == "--page" and i + 1 < len(args):
+                page = args[i + 1] or "home"
+                i += 2
+            elif arg.startswith("--page="):
+                page = arg.split("=", 1)[1] or "home"
+                i += 1
+            else:
+                i += 1
+        self.initial_page = page or "home"
+        self.activate()
+        return 0
 
     def do_activate(self) -> None:
         existing = self.get_active_window()
-        if existing is not None:
+        if existing is None:
+            wins = self.get_windows()
+            if wins:
+                existing = wins[0]
+        if existing is not None and not existing.in_destruction():
             nav = getattr(existing, "_navigate_to", None)
             if callable(nav) and self.initial_page:
                 nav(self.initial_page)
@@ -481,5 +546,7 @@ class PeeSettingsApp(Adw.Application):
 
 
 def launch_settings(initial_page: str = "home") -> int:
+    GLib.set_prgname("dev.piss96.pee.Settings")
+    GLib.set_application_name("pee-dotfiles Settings")
     app = PeeSettingsApp(initial_page=initial_page)
-    return app.run(None)
+    return app.run(["pee-settings", "--page", initial_page or "home"])

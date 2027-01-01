@@ -12,8 +12,17 @@ hl.window_rule({
 })
 
 hl.window_rule({
+    name = "pee-settings-title",
+    match = { initial_title = "^(pee-dotfiles Settings)$" },
+    float = true,
+    size = { "monitor_w * 0.62", "monitor_h * 0.70" },
+    max_size = { "monitor_w * 0.78", "monitor_h * 0.80" },
+    center = true,
+})
+
+hl.window_rule({
     name = "pee-settings-daemon",
-    match = { class = "^(dev\\.piss96\\.pee\\.UIDaemon)$", title = "^(pee-dotfiles Settings)$" },
+    match = { class = "^(dev\\.piss96\\.pee\\.UIDaemon|pee-ui-daemon)$" },
     float = true,
     size = { "monitor_w * 0.62", "monitor_h * 0.70" },
     max_size = { "monitor_w * 0.78", "monitor_h * 0.80" },
@@ -33,7 +42,7 @@ hl.window_rule({
 
 hl.window_rule({
     name = "pee-wallpaper-selector-daemon",
-    match = { class = "^(dev\\.piss96\\.pee\\.UIDaemon)$", title = "^(pee-wallpaper-selector)$" },
+    match = { class = "^(dev\\.piss96\\.pee\\.UIDaemon|pee-ui-daemon)$", initial_title = "^(pee-wallpaper-selector)$" },
     float = true,
     border_size = 0,
     no_shadow = true,
@@ -53,7 +62,7 @@ hl.window_rule({
 
 hl.window_rule({
     name = "pee-launcher-daemon",
-    match = { class = "^(dev\\.piss96\\.pee\\.UIDaemon)$", title = "^(pee-launcher)$" },
+    match = { class = "^(dev\\.piss96\\.pee\\.UIDaemon|pee-ui-daemon)$", initial_title = "^(pee-launcher)$" },
     float = true,
     center = true,
     stay_focused = true,

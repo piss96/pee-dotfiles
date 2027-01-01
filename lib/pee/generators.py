@@ -1826,7 +1826,7 @@ def _run_bg(cmd: list[str]) -> None:
         pass
 
 
-def _run_quiet(cmd: list[str]) -> bool:
+def _run_quiet(cmd: list[str], timeout: float = 3.0) -> bool:
     if not cmd:
         return False
     resolved = _resolve_bin(cmd[0]) if not os.path.isabs(cmd[0]) else cmd[0]
@@ -1837,7 +1837,7 @@ def _run_quiet(cmd: list[str]) -> bool:
             env=_clean_env(),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=8,
+            timeout=timeout,
         )
         return res.returncode == 0
     except (OSError, subprocess.SubprocessError):
@@ -1853,8 +1853,8 @@ def reload_waybar(settings: dict[str, Any]) -> None:
     if wb_start:
         _run_bg([wb_start, "--restart"])
     else:
-        _run_quiet(["pkill", "-x", "waybar"])
-        _run_quiet(["pkill", "-9", "-x", "waybar"])
+        _run_quiet(["pkill", "-x", "waybar"], timeout=1.5)
+        _run_quiet(["pkill", "-9", "-x", "waybar"], timeout=1.5)
         _run_bg(["waybar", "-c", str(WAYBAR_DIR / "config.jsonc"), "-s", str(WAYBAR_DIR / "style.css")])
     wb_mode = settings.get("waybar", {}).get("mode", "float")
     if wb_mode in ("autohide-float", "autohide-fill"):
@@ -1872,7 +1872,7 @@ def apply_waybar_live(settings: dict[str, Any], *, sync_hypr: bool = True) -> No
         generate_hypr_look(settings)
         generate_hypr_workspaces(settings)
         if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
-            _run_quiet(["hyprctl", "reload"])
+            _run_quiet(["hyprctl", "reload"], timeout=2.5)
     reload_waybar(settings)
 
 
@@ -1908,18 +1908,6 @@ def apply_all(settings: dict[str, Any], reload_services: bool = True) -> dict[st
     if not reload_services:
         return generated
 
-    # Sync GTK dark preference, Papirus-Dark icons, compact UI font & 1.0 text scaling live
-    if shutil.which("gsettings"):
-        font_sz = _format_ui_font_size(settings)
-        _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "prefer-dark"])
-        if Path("/usr/share/icons/Papirus-Dark").is_dir() or (Path.home() / ".local/share/icons/Papirus-Dark").is_dir():
-            _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "icon-theme", "Papirus-Dark"])
-        _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "font-name", f"Inter {font_sz}"])
-        _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "document-font-name", f"Inter {font_sz}"])
-        _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "monospace-font-name", f"JetBrainsMono Nerd Font {font_sz}"])
-        _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "cursor-size", "20"])
-        _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "text-scaling-factor", "1.0"])
-
     # Trigger matugen live if auto-theming is enabled and a desktop wallpaper preview exists
     if settings.get("home", {}).get("auto_theme_matugen", False) and shutil.which("matugen"):
         desk = settings.get("wallpaper", {}).get("desktop", {})
@@ -1927,98 +1915,132 @@ def apply_all(settings: dict[str, Any], reload_services: bool = True) -> dict[st
         if img and Path(img).is_file():
             # --prefer darkness: without it matugen fails in non-interactive shells when
             # the wallpaper yields multiple candidate colors ("no preference inputted")
-            if not _run_quiet(["matugen", "image", img, "--prefer", "darkness"]):
-                _run_quiet(["matugen", "image", img])
+            if not _run_quiet(["matugen", "image", img, "--prefer", "darkness"], timeout=6.0):
+                _run_quiet(["matugen", "image", img], timeout=6.0)
 
     # Reload Hyprland live if running & sync laptop touchpad state
     if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
-        _run_quiet(["hyprctl", "reload"])
+        _run_quiet(["hyprctl", "reload"], timeout=2.5)
         from .touchpad import apply_touchpad_live
 
         apply_touchpad_live(settings)
 
-    # Live-reload Kitty transparency & matugen colors without closing terminals
-    _run_quiet(["pkill", "-SIGUSR1", "-x", "kitty"])
-
-    # Sync optional System Tray applets live
-    tray_cfg = settings.get("tray", {})
-    for key, proc_name, launch_cmd in (
-        ("show_network_applet", "nm-applet", ["nm-applet", "--indicator"]),
-        ("show_bluetooth_applet", "blueman-applet", ["blueman-applet"]),
-        ("show_udiskie", "udiskie", ["udiskie", "--tray"]),
-    ):
-        want = bool(tray_cfg.get(key, False))
-        running = _run_quiet(["pgrep", "-x", proc_name])
-        if want and not running and shutil.which(launch_cmd[0]):
-            _run_bg(launch_cmd)
-        elif not want and running:
-            _run_quiet(["pkill", "-x", proc_name])
-
-    # Restart/reload Waybar & autohide helper cleanly
+    # Restart/reload Waybar & autohide helper immediately (non-blocking detached restart)
     reload_waybar(settings)
 
-    # Reload SwayNC & sync DND / Disable state
-    if shutil.which("swaync-client"):
-        _run_quiet(["swaync-client", "-R"])
-        _run_quiet(["swaync-client", "-rs"])
-        dnd_mode = settings.get("notifications", {}).get("dnd_mode", "off")
-        if dnd_mode in ("dnd", "disabled"):
-            _run_quiet(["swaync-client", "-dn"])
-        elif dnd_mode == "off":
-            _run_quiet(["swaync-client", "-df"])
+    # Run independent service reloads in parallel so a slow/stopped daemon can never stall Apply
+    from concurrent.futures import ThreadPoolExecutor
 
-    # Sync Fcitx5
-    if shutil.which("fcitx5-remote"):
-        _run_quiet(["fcitx5-remote", "-r"])
+    def _sync_gsettings() -> None:
+        if not shutil.which("gsettings"):
+            return
+        font_sz = _format_ui_font_size(settings)
+        _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "prefer-dark"], timeout=2.0)
+        if Path("/usr/share/icons/Papirus-Dark").is_dir() or (Path.home() / ".local/share/icons/Papirus-Dark").is_dir():
+            _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "icon-theme", "Papirus-Dark"], timeout=2.0)
+        _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "font-name", f"Inter {font_sz}"], timeout=2.0)
+        _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "document-font-name", f"Inter {font_sz}"], timeout=2.0)
+        _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "monospace-font-name", f"JetBrainsMono Nerd Font {font_sz}"], timeout=2.0)
+        _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "cursor-size", "20"], timeout=2.0)
+        _run_quiet(["gsettings", "set", "org.gnome.desktop.interface", "text-scaling-factor", "1.0"], timeout=2.0)
 
-    # Sync Dock enabled/disabled state via PID file (never blindly killing unrelated processes)
-    dock_enabled = bool(settings.get("dock", {}).get("enabled", False))
-    _stop_pid_file(DOCK_PID_FILE, "pee-dock")
-    if dock_enabled and shutil.which("pee-dock"):
-        _run_bg(["pee-dock"])
+    def _sync_desktop_clients() -> None:
+        # Live-reload Kitty transparency & matugen colors without closing terminals
+        _run_quiet(["pkill", "-SIGUSR1", "-x", "kitty"], timeout=1.5)
 
-    # Restart live wallpaper auto-pause watcher so updated delay/whitelist rules take effect cleanly
-    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("pee-wallpaper-watcher"):
-        _run_quiet(["pkill", "-f", "pee-wallpaper-watcher"])
-        _run_bg(["pee-wallpaper-watcher"])
+        # Sync optional System Tray applets live
+        tray_cfg = settings.get("tray", {})
+        for key, proc_name, launch_cmd in (
+            ("show_network_applet", "nm-applet", ["nm-applet", "--indicator"]),
+            ("show_bluetooth_applet", "blueman-applet", ["blueman-applet"]),
+            ("show_udiskie", "udiskie", ["udiskie", "--tray"]),
+        ):
+            want = bool(tray_cfg.get(key, False))
+            running = _run_quiet(["pgrep", "-x", proc_name], timeout=1.5)
+            if want and not running and shutil.which(launch_cmd[0]):
+                _run_bg(launch_cmd)
+            elif not want and running:
+                _run_quiet(["pkill", "-x", proc_name], timeout=1.5)
 
-    # Sync pre-warmed UI daemon (honor low_ram_mode; never self-kill if apply_all ran inside pee-ui-daemon)
-    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("pee-ui-daemon"):
-        from .ui.layer_shell import send_ui_daemon_cmd
+        # Reload SwayNC only when swaync is actually running (avoids D-Bus hangs when stopped)
+        if shutil.which("swaync-client") and _run_quiet(["pgrep", "-x", "swaync"], timeout=1.5):
+            _run_quiet(["swaync-client", "-R"], timeout=2.0)
+            _run_quiet(["swaync-client", "-rs"], timeout=2.0)
+            dnd_mode = settings.get("notifications", {}).get("dnd_mode", "off")
+            if dnd_mode in ("dnd", "disabled"):
+                _run_quiet(["swaync-client", "-dn"], timeout=2.0)
+            elif dnd_mode == "off":
+                _run_quiet(["swaync-client", "-df"], timeout=2.0)
 
-        low_ram = bool(settings.get("home", {}).get("low_ram_mode", False))
-        daemon_pid: int | None = None
-        if UI_DAEMON_PID_FILE.exists():
-            try:
-                daemon_pid = int(UI_DAEMON_PID_FILE.read_text(encoding="utf-8").strip())
-            except (ValueError, OSError):
-                daemon_pid = None
-        running_in_daemon = daemon_pid == os.getpid()
-        if low_ram:
-            if not running_in_daemon and UI_DAEMON_SOCK_FILE.exists():
-                send_ui_daemon_cmd("quit", sock_path=UI_DAEMON_SOCK_FILE, timeout=0.25)
-        elif not running_in_daemon:
-            if not send_ui_daemon_cmd("ping", sock_path=UI_DAEMON_SOCK_FILE, timeout=0.25):
-                _run_bg(["pee-ui-daemon"])
+        # Sync Fcitx5 only when fcitx5 is actually running
+        if shutil.which("fcitx5-remote") and _run_quiet(["pgrep", "-x", "fcitx5"], timeout=1.5):
+            _run_quiet(["fcitx5-remote", "-r"], timeout=2.0)
 
-    # Sync Nightlight
-    if shutil.which("pee-nightlight"):
-        _run_bg(["pee-nightlight", "sync"])
+    def _sync_daemons_and_power() -> None:
+        # Sync Dock enabled/disabled state via PID file (never blindly killing unrelated processes)
+        dock_enabled = bool(settings.get("dock", {}).get("enabled", False))
+        _stop_pid_file(DOCK_PID_FILE, "pee-dock")
+        if dock_enabled and shutil.which("pee-dock"):
+            _run_bg(["pee-dock"])
 
-    # Sync Power Profile & CPU Governor exclusively via cpupower
-    pp = settings.get("home", {}).get("power_profile")
-    if pp:
-        from .perf_manager import set_power_profile
+        # Restart live wallpaper auto-pause watcher so updated delay/whitelist rules take effect cleanly
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("pee-wallpaper-watcher"):
+            _run_quiet(["pkill", "-f", "pee-wallpaper-watcher"], timeout=1.5)
+            _run_bg(["pee-wallpaper-watcher"])
 
-        set_power_profile(str(pp))
+        # Sync pre-warmed UI daemon (honor low_ram_mode; never self-kill if apply_all ran inside pee-ui-daemon)
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("pee-ui-daemon"):
+            from .ui.layer_shell import send_ui_daemon_cmd
 
-    # Sync systemd updater timer if systemd user bus is active
-    if shutil.which("systemctl"):
-        _run_quiet(["systemctl", "--user", "daemon-reload"])
+            low_ram = bool(settings.get("home", {}).get("low_ram_mode", False))
+            daemon_pid: int | None = None
+            if UI_DAEMON_PID_FILE.exists():
+                try:
+                    daemon_pid = int(UI_DAEMON_PID_FILE.read_text(encoding="utf-8").strip())
+                except (ValueError, OSError):
+                    daemon_pid = None
+            running_in_daemon = daemon_pid == os.getpid()
+            if low_ram:
+                if not running_in_daemon and UI_DAEMON_SOCK_FILE.exists():
+                    send_ui_daemon_cmd("quit", sock_path=UI_DAEMON_SOCK_FILE, timeout=0.25)
+            elif not running_in_daemon:
+                if not send_ui_daemon_cmd("ping", sock_path=UI_DAEMON_SOCK_FILE, timeout=0.25):
+                    _run_bg(["pee-ui-daemon"])
+
+        # Sync Nightlight
+        if shutil.which("pee-nightlight"):
+            _run_bg(["pee-nightlight", "sync"])
+
+        # Sync Power Profile & CPU Governor exclusively via cpupower
+        pp = settings.get("home", {}).get("power_profile")
+        if pp:
+            from .perf_manager import set_power_profile
+
+            set_power_profile(str(pp))
+
+    def _sync_systemd() -> None:
+        if not shutil.which("systemctl"):
+            return
+        if not _run_quiet(["systemctl", "--user", "show-environment"], timeout=1.5):
+            return
+        _run_quiet(["systemctl", "--user", "daemon-reload"], timeout=2.5)
         auto_check = bool(settings.get("notifications", {}).get("updates", {}).get("auto_check", True))
         if auto_check:
-            _run_quiet(["systemctl", "--user", "enable", "--now", "pee-updater.timer"])
+            _run_quiet(["systemctl", "--user", "enable", "--now", "pee-updater.timer"], timeout=2.5)
         else:
-            _run_quiet(["systemctl", "--user", "disable", "--now", "pee-updater.timer"])
+            _run_quiet(["systemctl", "--user", "disable", "--now", "pee-updater.timer"], timeout=2.5)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [
+            pool.submit(_sync_gsettings),
+            pool.submit(_sync_desktop_clients),
+            pool.submit(_sync_daemons_and_power),
+            pool.submit(_sync_systemd),
+        ]
+        for fut in futs:
+            try:
+                fut.result(timeout=5.0)
+            except Exception:
+                pass
 
     return generated

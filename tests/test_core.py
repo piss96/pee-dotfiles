@@ -822,11 +822,13 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         # Spin up a mock greetd-ipc(7) UNIX socket server to verify exact wire framing & auth flow
         sock_path = self.tmp_path / "greetd.sock"
         received: list[dict[str, object]] = []
+        ready = _threading.Event()
 
         def mock_greetd(accept_pw: str) -> None:
             srv = _sock.socket(_sock.AF_UNIX, _sock.SOCK_STREAM)
             srv.bind(str(sock_path))
             srv.listen(2)
+            ready.set()
             for _ in range(2):
                 conn, _ = srv.accept()
                 with conn:
@@ -857,10 +859,7 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
 
         t = _threading.Thread(target=mock_greetd, args=("hunter2",), daemon=True)
         t.start()
-        for _ in range(40):
-            if sock_path.exists():
-                break
-            __import__("time").sleep(0.02)
+        self.assertTrue(ready.wait(timeout=3.0))
 
         client = lg.GreetdClient(str(sock_path))
         sess = {"name": "Hyprland", "exec": ["Hyprland"], "type": "wayland", "desktop_names": "Hyprland"}
@@ -1322,13 +1321,21 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         for bucket, _hx in wp.COLOR_BUCKETS:
             self.assertIn(f".wp-swatch-{bucket} {{", wp_css)
 
-        for bin_name in ("pee-launcher", "pee-wallpaper-selector", "pee-settings"):
+        for bin_name in ("pee-launcher", "pee-wallpaper-selector"):
             src = (REPO_ROOT / "bin" / bin_name).read_text(encoding="utf-8")
             self.assertIn("_try_ui_daemon", src)
             # Ensure zero top-level pee.* imports before socket trigger runs
             top_block = src.split("def main(", 1)[0]
             self.assertNotIn("from pee.", top_block)
             self.assertNotIn("import gi", top_block)
+
+        # Settings runs as a clean standalone Adw.Application (never sharing gtk4-layer-shell LD_PRELOAD)
+        settings_bin_src = (REPO_ROOT / "bin" / "pee-settings").read_text(encoding="utf-8")
+        self.assertIn("layer-shell", settings_bin_src)
+        self.assertNotIn("_try_ui_daemon", settings_bin_src)
+        settings_top = settings_bin_src.split("def main(", 1)[0]
+        self.assertNotIn("from pee.", settings_top)
+        self.assertNotIn("import gi", settings_top)
 
         self.assertTrue((REPO_ROOT / "bin" / "pee-ui-daemon").is_file())
         autostart_src = (REPO_ROOT / "config" / "hypr" / "lua" / "autostart.lua").read_text(encoding="utf-8")
@@ -1420,14 +1427,123 @@ assert(binds >= 1, "Expected >=1 bind in greeter config")
         autostart_src = (REPO_ROOT / "config" / "hypr" / "lua" / "autostart.lua").read_text(encoding="utf-8")
         self.assertIn('hl.exec_cmd("pee-touchpad sync")', autostart_src)
 
-        # 5. Waybar restart script passes -c/-s, cleans LD_PRELOAD, has SIGKILL fallback, and waybar.py auto-refreshes
+        # 5. Waybar restart script passes -c/-s, cleans LD_PRELOAD, closes FD 9, has SIGKILL fallback, and waybar.py auto-refreshes
         wb_start_src = (REPO_ROOT / "bin" / "pee-waybar-start").read_text(encoding="utf-8")
         self.assertIn('waybar -c "$WB_CFG" -s "$WB_CSS"', wb_start_src)
         self.assertIn("pkill -9 -x waybar", wb_start_src)
         self.assertIn("unset PEE_LS_PRELOADED", wb_start_src)
+        self.assertIn("9>&-", wb_start_src)
+        self.assertIn("flock -u 9", wb_start_src)
         wb_page_src = (REPO_ROOT / "lib" / "pee" / "ui" / "pages" / "waybar.py").read_text(encoding="utf-8")
         self.assertIn("schedule_live_refresh", wb_page_src)
         self.assertIn("insert_index", wb_page_src)
+
+    def test_settings_floating_apply_watchdog_and_waybar_restart_lock(self) -> None:
+        import signal
+        import time
+
+        # 1. Settings app sets explicit Wayland app_id, close button, HANDLES_COMMAND_LINE, and Apply watchdog
+        settings_src = (REPO_ROOT / "lib" / "pee" / "ui" / "settings_app.py").read_text(encoding="utf-8")
+        self.assertIn('GLib.set_prgname("dev.piss96.pee.Settings")', settings_src)
+        self.assertIn('GLib.set_application_name("pee-dotfiles Settings")', settings_src)
+        self.assertIn("content_hdr.set_show_end_title_buttons(True)", settings_src)
+        self.assertIn("Gio.ApplicationFlags.HANDLES_COMMAND_LINE", settings_src)
+        self.assertIn("def do_command_line(", settings_src)
+        self.assertIn("apply_watchdog", settings_src)
+        self.assertIn("GLib.timeout_add_seconds(10", settings_src)
+        self.assertNotIn("win_closed", settings_src)
+
+        # 2. Hyprland 0.57 window rules include both class and static initial_title fallback for Settings
+        wr_src = (REPO_ROOT / "config" / "hypr" / "lua" / "windowrules.lua").read_text(encoding="utf-8")
+        self.assertIn('name = "pee-settings"', wr_src)
+        self.assertIn('name = "pee-settings-title"', wr_src)
+        self.assertIn('initial_title = "^(pee-dotfiles Settings)$"', wr_src)
+        self.assertIn('initial_title = "^(pee-launcher)$"', wr_src)
+        self.assertIn('initial_title = "^(pee-wallpaper-selector)$"', wr_src)
+
+        # 3. pee-ui-daemon clears tracked overlay refs on close-request & hide and delegates settings cleanly
+        daemon_src = (REPO_ROOT / "bin" / "pee-ui-daemon").read_text(encoding="utf-8")
+        self.assertIn('GLib.set_prgname("dev.piss96.pee.UIDaemon")', daemon_src)
+        self.assertIn('"close-request"', daemon_src)
+        self.assertIn('"hide"', daemon_src)
+        self.assertIn("spawn_detached", daemon_src)
+
+        # 4. generators.apply_all guards swaync/fcitx/systemd checks and parallelizes background syncs
+        gen_src = (REPO_ROOT / "lib" / "pee" / "generators.py").read_text(encoding="utf-8")
+        self.assertIn('["pgrep", "-x", "swaync"]', gen_src)
+        self.assertIn('["pgrep", "-x", "fcitx5"]', gen_src)
+        self.assertIn("ThreadPoolExecutor", gen_src)
+
+        # 5. Live shell regression test: bin/pee-waybar-start MUST NOT leak FD 9 flock into waybar,
+        #    so --restart kills the old PID and launches a fresh PID well under 2.5s (never stalling 4s!)
+        already_running = subprocess.run(["pgrep", "-x", "waybar"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        if not already_running:
+            fake_home = self.tmp_path / "wb_home"
+            fake_bin = self.tmp_path / "wb_bin"
+            fake_run = self.tmp_path / "wb_run"
+            wb_dir = fake_home / ".config" / "waybar"
+            wb_dir.mkdir(parents=True, exist_ok=True)
+            fake_bin.mkdir(parents=True, exist_ok=True)
+            fake_run.mkdir(parents=True, exist_ok=True)
+            (wb_dir / "config.jsonc").write_text("{}\n", encoding="utf-8")
+            (wb_dir / "style.css").write_text("window#waybar {}\n", encoding="utf-8")
+            pid_log = self.tmp_path / "fake_waybar_pids.log"
+
+            fake_wb = fake_bin / "waybar"
+            fake_wb.write_text(
+                f"#!/bin/bash\ntrap 'exit 0' TERM INT\necho $$ >> {pid_log}\nwhile true; do sleep 0.2; done\n",
+                encoding="utf-8",
+            )
+            fake_wb.chmod(0o755)
+
+            env = os.environ.copy()
+            env["HOME"] = str(fake_home)
+            env["XDG_RUNTIME_DIR"] = str(fake_run)
+            env["WAYLAND_DISPLAY"] = "wayland-test"
+            env["PATH"] = f"{fake_bin}:{env.get('PATH', '/usr/bin:/bin')}"
+
+            try:
+                r1 = subprocess.run(
+                    [str(REPO_ROOT / "bin" / "pee-waybar-start")],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=8,
+                )
+                self.assertEqual(r1.returncode, 0, r1.stderr)
+                lines1 = [int(x) for x in pid_log.read_text(encoding="utf-8").splitlines() if x.strip()]
+                self.assertEqual(len(lines1), 1, f"Expected 1 initial waybar PID, got {lines1}")
+                pid1 = lines1[0]
+                os.kill(pid1, 0)
+
+                t0 = time.monotonic()
+                r2 = subprocess.run(
+                    [str(REPO_ROOT / "bin" / "pee-waybar-start"), "--restart"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=8,
+                )
+                elapsed = time.monotonic() - t0
+                self.assertEqual(r2.returncode, 0, r2.stderr)
+                self.assertLess(elapsed, 2.5, f"pee-waybar-start --restart stalled ({elapsed:.2f}s) — leaked flock FD 9!")
+
+                lines2 = [int(x) for x in pid_log.read_text(encoding="utf-8").splitlines() if x.strip()]
+                self.assertEqual(len(lines2), 2, f"Expected fresh restarted waybar PID, got {lines2}")
+                pid2 = lines2[1]
+                self.assertNotEqual(pid1, pid2)
+                # Old PID must be gone and new PID alive
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(pid1, 0)
+                os.kill(pid2, 0)
+            finally:
+                if pid_log.exists():
+                    for line in pid_log.read_text(encoding="utf-8").splitlines():
+                        if line.strip().isdigit():
+                            try:
+                                os.kill(int(line.strip()), signal.SIGKILL)
+                            except OSError:
+                                pass
 
 
 if __name__ == "__main__":

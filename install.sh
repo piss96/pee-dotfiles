@@ -505,7 +505,7 @@ if command -v hyprctl >/dev/null 2>&1 && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}"
     if ! pgrep -x "hypridle" >/dev/null 2>&1; then
         hypridle >/dev/null 2>&1 &
     fi
-    pgrep -x waybar >/dev/null || "$HOME/.local/bin/pee-waybar-start" >/dev/null 2>&1 &
+    "$HOME/.local/bin/pee-waybar-start" --restart >/dev/null 2>&1 &
     pgrep -x swaync >/dev/null || swaync >/dev/null 2>&1 &
     disown -a 2>/dev/null || true
 fi

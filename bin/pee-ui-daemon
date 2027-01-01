@@ -108,16 +108,14 @@ def main() -> int:
     import gi  # type: ignore
 
     gi.require_version("Gtk", "4.0")
-    gi.require_version("Adw", "1")
-    from gi.repository import Adw, Gdk, Gio, GLib  # type: ignore
+    from gi.repository import Gdk, Gio, GLib, Gtk  # type: ignore
 
     from pee.ui.launcher_app import open_launcher_window, scan_applications
-    from pee.ui.settings_app import open_settings_window
     from pee.ui.theme import apply_css, resolve_theme_accent
     from pee.ui.wallpaper_selector import load_wallpaper_thumbnail_surface, open_wallpaper_window
     from pee.wallpaper import scan_wallpapers
 
-    class PeeUIDaemon(Adw.Application):
+    class PeeUIDaemon(Gtk.Application):
         def __init__(self) -> None:
             super().__init__(
                 application_id="dev.piss96.pee.UIDaemon",
@@ -128,13 +126,12 @@ def main() -> int:
             self._watch_id: int | None = None
             self._launcher_win: Any | None = None
             self._wallpaper_win: Any | None = None
-            self._settings_win: Any | None = None
             self._apps_cache: list[Any] | None = None
             self._wp_shared: dict[str, Any] = {"items": [], "surface_cache": {}}
             self._stopping = False
 
         def do_startup(self) -> None:
-            Adw.Application.do_startup(self)
+            Gtk.Application.do_startup(self)
             self.hold()
             self._start_socket()
 
@@ -209,7 +206,7 @@ def main() -> int:
             if self._stopping:
                 return False
             self._stopping = True
-            for win in (self._launcher_win, self._wallpaper_win, self._settings_win):
+            for win in (self._launcher_win, self._wallpaper_win):
                 if win is not None:
                     try:
                         win.close()
@@ -322,20 +319,22 @@ def main() -> int:
         def _track_window(self, attr: str, win: Any) -> None:
             setattr(self, attr, win)
 
-            def _clear(*_args: Any) -> None:
+            def _clear(*_args: Any) -> bool:
                 if getattr(self, attr, None) is win:
                     setattr(self, attr, None)
                 if (
                     not self._stopping
                     and self._launcher_win is None
                     and self._wallpaper_win is None
-                    and self._settings_win is None
                     and not force
                     and bool(load_settings().get("home", {}).get("low_ram_mode", False))
                 ):
                     GLib.idle_add(self._shutdown)
+                return False
 
-            win.connect("destroy", _clear)
+            win.connect("close-request", _clear)
+            win.connect("hide", lambda *_: (_clear(), None)[1])
+            win.connect("destroy", lambda *_: (_clear(), None)[1])
 
         def _handle_command(self, cmd: str) -> bool:
             if not cmd or cmd == "ping":
@@ -347,12 +346,14 @@ def main() -> int:
 
             if verb == "launcher":
                 if self._launcher_win is not None:
-                    self._launcher_win.close()
+                    old = self._launcher_win
                     self._launcher_win = None
+                    old.close()
                     return True
                 if self._wallpaper_win is not None:
-                    self._wallpaper_win.close()
+                    old_wp = self._wallpaper_win
                     self._wallpaper_win = None
+                    old_wp.close()
                 tab = arg if arg in ("applications", "history", "clipboard") else None
                 win = open_launcher_window(
                     self,
@@ -366,12 +367,14 @@ def main() -> int:
 
             if verb == "wallpaper":
                 if self._wallpaper_win is not None:
-                    self._wallpaper_win.close()
+                    old = self._wallpaper_win
                     self._wallpaper_win = None
+                    old.close()
                     return True
                 if self._launcher_win is not None:
-                    self._launcher_win.close()
+                    old_ln = self._launcher_win
                     self._launcher_win = None
+                    old_ln.close()
                 win = open_wallpaper_window(
                     self,
                     self._ls,
@@ -381,19 +384,16 @@ def main() -> int:
                 return True
 
             if verb == "settings":
-                if self._settings_win is not None:
-                    if arg:
-                        nav = getattr(self._settings_win, "_navigate_to", None)
-                        if callable(nav):
-                            nav(arg)
-                    self._settings_win.present()
-                    return True
-                win = open_settings_window(self, initial_page=arg or "home")
-                self._track_window("_settings_win", win)
+                # Keep Settings in its own non-layer-shell process so xdg_toplevel floating & close work cleanly
+                from pee.ui.layer_shell import spawn_detached
+
+                args = ["pee-settings", "--page", arg] if arg else ["pee-settings"]
+                spawn_detached(args)
                 return True
 
             return False
 
+    GLib.set_prgname("dev.piss96.pee.UIDaemon")
     daemon = PeeUIDaemon()
     try:
         return daemon.run(None)
